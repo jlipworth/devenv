@@ -8,20 +8,10 @@ when:
 
 steps:
   - name: renovate
-    image: renovate/renovate:latest
-    environment:
-      RENOVATE_TOKEN:
+    image: docker.io/jlipworth/devenv-renovate-plugin@sha256:9c89e793a818134435f5debba11995b10d6eb67e9c847ecd6de65762b9c027af
+    settings:
+      token:
         from_secret: github_pat
-      RENOVATE_PLATFORM: github
-      RENOVATE_REPOSITORIES: jlipworth/devenv
-      RENOVATE_GIT_AUTHOR: "Renovate Bot <renovate@noreply.github.com>"
-      LOG_LEVEL: info
-      # Exit non-zero when the repo run ends in a known error state (e.g.
-      # repository-changed -> 6), so a broken run turns the step red instead
-      # of passing silently. Experimental option; see Renovate self-hosted docs.
-      RENOVATE_EXIT_CODE_FOR_ERRORS: "true"
-    commands:
-      - renovate
 
   - name: notify-renovate
     image: appleboy/drone-discord
