@@ -13,18 +13,18 @@ end
 local function on_read(args)
   local path = vim.api.nvim_buf_get_name(args.buf)
   if path == "" then path = args.match end
-  local result = vim.fn.systemlist({ "jupytext", "--to", "py:percent", "--output", "-", path })
-  if vim.v.shell_error ~= 0 then
-    -- The buffer is left empty; on_write refuses to save it so a stray :w
-    -- cannot replace the notebook with an empty one.
-    vim.b[args.buf].jupyter_read_failed = true
+  -- A missing executable throws before systemlist sets shell_error. Keep
+  -- writes disabled until the notebook has been fully loaded.
+  vim.b[args.buf].jupyter_read_failed = true
+  local ok, result = pcall(vim.fn.systemlist, { "jupytext", "--to", "py:percent", "--output", "-", path })
+  if not ok or vim.v.shell_error ~= 0 then
     notify_err("jupytext read failed for " .. path)
     return
   end
-  vim.b[args.buf].jupyter_read_failed = nil
   vim.api.nvim_buf_set_lines(args.buf, 0, -1, false, result)
   vim.bo[args.buf].filetype = "python"
   vim.bo[args.buf].modified = false
+  vim.b[args.buf].jupyter_read_failed = nil
 end
 
 -- Write .ipynb by piping current buffer lines to jupytext.

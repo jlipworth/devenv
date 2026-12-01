@@ -77,7 +77,7 @@ detect_linux_gcc_version() {
     echo "${gcc_version:-11}"
 }
 
-if [[ "$OS" == "Linux" && "$DISTRO" == "arch" ]]; then
+if [[ "$OS" == "Linux" && "$DISTRO" == "arch" ]] && ! no_admin_mode; then
     # Arch Linux build dependencies
     log "Installing dependencies on Arch Linux…"
 
@@ -114,9 +114,8 @@ if [[ "$OS" == "Linux" && "$DISTRO" == "arch" ]]; then
     fi
 
 elif [[ "$OS" == "Linux" ]]; then
-    # Debian/Ubuntu build dependencies
-    # Strategy: prefer Homebrew/Linuxbrew (no sudo needed) when available,
-    # fall back to apt (which requires sudo) otherwise.
+    # Linuxbrew can supply dependencies on locked-down Linux systems,
+    # including Arch. Without it, no-admin builds use the existing toolchain.
 
     BREW_BIN="$(find_brew_bin || true)"
     if [[ -n "$BREW_BIN" ]]; then
@@ -183,7 +182,7 @@ elif [[ "$OS" == "Linux" ]]; then
     else
         # Fallback: apt-based installation (requires sudo)
         if no_admin_mode; then
-            log "Homebrew not found and NO_ADMIN=true, so apt fallback is disabled." "WARNING"
+            log "Homebrew not found and NO_ADMIN=true, so system package installation is disabled." "WARNING"
             log "Attempting to continue with preinstalled system dependencies already available on this machine." "WARNING"
             log "If configure fails, install or expose Linuxbrew first, or preinstall the Emacs build dependencies through your admin-approved path." "WARNING"
 
@@ -488,6 +487,9 @@ else
         # Determine if sudo is needed based on prefix writability
         if [[ -w "$EMACS_PREFIX" ]] || [[ "$CI" == "true" ]] || [[ $(id -u) -eq 0 ]]; then
             make install
+        elif no_admin_mode; then
+            log "NO_ADMIN=true: Emacs needs a writable install prefix. Set EMACS_PREFIX to a user-owned directory." "ERROR"
+            exit 1
         else
             log "Prefix $EMACS_PREFIX is not writable, using sudo..." "WARNING"
             sudo make install
@@ -500,6 +502,9 @@ else
             log "Recompiling org-mode to ensure .elc files are fresh..."
             if [[ -w "$ORG_LISP_DIR" ]] || [[ "$CI" == "true" ]] || [[ $(id -u) -eq 0 ]]; then
                 emacs --batch -L "$ORG_LISP_DIR" --eval "(byte-recompile-directory \"$ORG_LISP_DIR\" 0 t)" 2> /dev/null
+            elif no_admin_mode; then
+                log "NO_ADMIN=true: cannot recompile Org in the unwritable directory $ORG_LISP_DIR." "ERROR"
+                exit 1
             else
                 sudo emacs --batch -L "$ORG_LISP_DIR" --eval "(byte-recompile-directory \"$ORG_LISP_DIR\" 0 t)" 2> /dev/null
             fi

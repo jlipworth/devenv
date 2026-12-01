@@ -42,3 +42,8 @@ steps:
       - ./tests/ci/ocaml_install_spec.sh
       - ./tests/ci/fonts_spec.sh
       - ./tests/ci/rust_install_spec.sh
+      - ./tests/dotfiles_spec.sh
+      - ./tests/ci/bootstrap_modes_spec.sh
+      - ./tests/ci/neovim_appimage_spec.sh
+      - ./tests/ci/smoke_workspace_spec.sh
+      - python3 tests/ci/notify_discord_spec.py

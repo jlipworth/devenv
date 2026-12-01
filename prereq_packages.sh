@@ -393,7 +393,15 @@ install_git_prereqs() {
 
 install_yaml_support() {
     log "Installing YAML language server..."
-    $NODE_CMD install -g yaml-language-server || log "Error installing yaml-language-server." "WARNING"
+    "$NODE_CMD" install -g yaml-language-server || {
+        local status=$?
+        log "Failed to install yaml-language-server." "ERROR"
+        return "$status"
+    }
+    if ! command -v yaml-language-server > /dev/null; then
+        log "yaml-language-server is missing from PATH after installation." "ERROR"
+        return 1
+    fi
 }
 
 install_markdown_support() {
@@ -1163,7 +1171,7 @@ install_rust_support() {
         log "Failed to install required cargo-outdated." "ERROR"
         return 1
     }
-    if ! cargo upgrade --help >/dev/null 2>&1 || ! cargo outdated --version >/dev/null 2>&1; then
+    if ! cargo upgrade --help > /dev/null 2>&1 || ! cargo outdated --version > /dev/null 2>&1; then
         log "Rust Cargo extensions did not pass their installed-command checks." "ERROR"
         return 1
     fi
@@ -1641,20 +1649,15 @@ install_cli_tools() {
 
     # Create tmux config symlinks
     if [[ -d "$HOME/.tmux" ]]; then
-        ln -sf "$HOME/.tmux/.tmux.conf" "$HOME/.tmux.conf"
-        ln -sf "$GNU_DIR/.tmux.conf.local" "$HOME/.tmux.conf.local"
+        install_dotfile_link "$HOME/.tmux/.tmux.conf" "$HOME/.tmux.conf" || return 1
+        install_dotfile_link "$GNU_DIR/.tmux.conf.local" "$HOME/.tmux.conf.local" || return 1
         log "oh-my-tmux configured with vi keybindings and Powerline symbols."
     fi
 
     # Configure Ghostty terminal
     log "Setting up Ghostty config..."
     mkdir -p "$HOME/.config/ghostty"
-    if [ ! -L "$HOME/.config/ghostty/config" ]; then
-        ln -sf "$GNU_DIR/ghostty/config" "$HOME/.config/ghostty/config"
-        log "Created symlink for Ghostty config."
-    else
-        log "Ghostty config symlink already exists."
-    fi
+    install_dotfile_link "$GNU_DIR/ghostty/config" "$HOME/.config/ghostty/config" || return 1
 
     # Configure SSH for Ghostty compatibility
     # Ghostty uses xterm-ghostty terminfo which isn't on most remote servers
@@ -1688,12 +1691,7 @@ install_cli_tools() {
 
     # Configure shell aliases symlink (sourcing added at very end of function)
     log "Setting up shell aliases..."
-    if [ ! -L "$HOME/.shell_aliases" ]; then
-        ln -sf "$GNU_DIR/.shell_aliases" "$HOME/.shell_aliases"
-        log "Created symlink for .shell_aliases"
-    else
-        log ".shell_aliases symlink already exists."
-    fi
+    install_dotfile_link "$GNU_DIR/.shell_aliases" "$HOME/.shell_aliases" || return 1
 
     # Configure zoxide in shell RC (must be at the end)
     if is_installed "zoxide"; then
@@ -1735,38 +1733,16 @@ EOF
 
     # Source shell aliases LAST — blesh attaches at end of .shell_aliases,
     # so this must come after starship, zoxide, vi mode, etc.
-    if ! grep -q 'source.*\.shell_aliases' "$shell_rc" 2> /dev/null; then
-        log "Adding .shell_aliases sourcing to $shell_rc..."
-        echo "" >> "$shell_rc"
-        echo "# Load custom shell aliases (MUST be last — ble.sh attaches here)" >> "$shell_rc"
-        echo "if [ -f ~/.shell_aliases ]; then" >> "$shell_rc"
-        echo "    source ~/.shell_aliases" >> "$shell_rc"
-        echo "fi" >> "$shell_rc"
-        log "Shell aliases sourcing added to $shell_rc." "SUCCESS"
-    elif ! tail -n 5 "$shell_rc" | grep -q 'source.*\.shell_aliases'; then
-        log ".shell_aliases sourcing found but not at end of $shell_rc, relocating..."
-        # Remove existing sourcing block and trailing blank lines (portable, no sed -i)
-        if grep -v '# Load custom shell aliases\|# Source shell aliases' "$shell_rc" |
-            awk '/if \[ -f ~\/.shell_aliases \]/{skip=1} skip && /^fi$/{skip=0; next} !skip' |
-            awk 'NF{last=NR} {lines[NR]=$0} END{for(i=1;i<=last;i++) print lines[i]}' \
-                > "${shell_rc}.tmp"; then
-            mv "${shell_rc}.tmp" "$shell_rc"
-        else
-            rm -f "${shell_rc}.tmp"
-            log "Failed to relocate .shell_aliases sourcing in $shell_rc." "ERROR"
-            return 1
-        fi
-        # Re-add at end
-        echo "" >> "$shell_rc"
-        echo "# Load custom shell aliases (MUST be last — ble.sh attaches here)" >> "$shell_rc"
-        echo "if [ -f ~/.shell_aliases ]; then" >> "$shell_rc"
-        echo "    source ~/.shell_aliases" >> "$shell_rc"
-        echo "fi" >> "$shell_rc"
-        log "Shell aliases sourcing relocated to end of $shell_rc." "SUCCESS"
-    else
-        log "Shell aliases sourcing already present at end of $shell_rc."
-    fi
+    ensure_shell_aliases_last "$shell_rc"
+}
 
+install_spacemacs_dotfile() {
+    install_dotfile_link "$GNU_DIR/.spacemacs" "$HOME/.spacemacs"
+}
+
+install_editor_symlinks() {
+    install_dotfile_link "$GNU_DIR/.vimrc" "$HOME/.vimrc" || return 1
+    install_spacemacs_dotfile
 }
 
 install_python_env() {
@@ -1994,9 +1970,6 @@ install_codex_config() {
         codex_base="$(mktemp "$HOME/.codex/config.base.XXXXXX")"
         codex_tmp="$(mktemp "$HOME/.codex/config.toml.XXXXXX")"
 
-        # Remove existing symlink if present (prevents writing through to repo)
-        [[ -L "$codex_target" ]] && rm -f "$codex_target"
-
         # Build the shared base config. Safari's MCP transport exists only on
         # macOS, so omit its table elsewhere rather than leaving Codex to spawn
         # a missing /usr/bin/safaridriver executable at startup.
@@ -2014,12 +1987,7 @@ install_codex_config() {
         [[ "$codex_config_os" != "Darwin" ]] && merge_args+=(--drop mcp_servers.safari-mcp)
         local local_config="/dev/null"
         if [[ -s "$codex_target" ]]; then
-            # Older installs wrote model_instructions_file pointing at the
-            # ~/.codex/instructions.md link retired below; keeping that key
-            # would make Codex fail to start once the link is gone.
-            local_config="$(mktemp "$HOME/.codex/config.local.XXXXXX")"
-            grep -Ev '^[[:space:]]*model_instructions_file[[:space:]]*=[[:space:]]*"~/\.codex/instructions\.md"' \
-                "$codex_target" > "$local_config" || true
+            local_config="$codex_target"
         fi
 
         # Repo-defined keys (including the Safari MCP allowlist) replace stale
@@ -2034,7 +2002,6 @@ install_codex_config() {
             log "Could not merge $codex_target; left it unchanged." "WARNING"
         fi
         rm -f "$codex_base"
-        [[ "$local_config" != /dev/null ]] && rm -f "$local_config"
     else
         log "Codex config not found at $GNU_DIR/.codex_config.toml" "WARNING"
     fi
@@ -2470,14 +2437,19 @@ install_neovim_source() {
 }
 
 install_neovim() {
-    local install_mode="${NEOVIM_INSTALL_MODE:-source}"
-
-    if [[ "$install_mode" == "package" ]]; then
-        install_neovim_package
-        return $?
+    local install_mode="${NEOVIM_INSTALL_MODE:-}"
+    if [[ -z "$install_mode" ]] && no_admin_mode; then
+        install_mode="package"
     fi
 
-    install_neovim_source
+    case "${install_mode:-source}" in
+        source) install_neovim_source ;;
+        package) install_neovim_package ;;
+        *)
+            log "Unknown NEOVIM_INSTALL_MODE '$install_mode'. Use source or package." "ERROR"
+            return 1
+            ;;
+    esac
 }
 
 install_neovim_package() {
@@ -2516,6 +2488,50 @@ install_neovim_package() {
         nvim --version 2>&1 | head -5 || true
     }
 
+    install_neovim_appimage() (
+        local url="$1" dest="$2" arch="$3"
+        local bin_stage extract_stage="" version_output releases release
+        bin_stage="$(mktemp -d "${dest%/*}/.nvim-install.XXXXXX")" || return 1
+        trap 'rm -rf "$bin_stage"; if [[ -n "$extract_stage" ]]; then rm -rf "$extract_stage"; fi' EXIT
+        curl -fsSL "$url" -o "$bin_stage/nvim" || {
+            log "Failed to download Neovim AppImage." "ERROR"
+            return 1
+        }
+        chmod +x "$bin_stage/nvim" || return 1
+
+        if ! version_output="$("$bin_stage/nvim" --version 2> /dev/null)"; then
+            log "Cannot run the AppImage directly, extracting it..."
+            releases="$HOME/.local/share/nvim-appimages"
+            release="$releases/v${neovim_version}-$arch"
+            mkdir -p "$releases" || return 1
+            if [[ ! -d "$release" ]]; then
+                extract_stage="$(mktemp -d "$releases/.extract.XXXXXX")" || return 1
+                (cd "$extract_stage" && "$bin_stage/nvim" --appimage-extract > /dev/null) || {
+                    log "Failed to extract Neovim AppImage." "ERROR"
+                    return 1
+                }
+                version_output="$("$extract_stage/squashfs-root/AppRun" --version)" || return 1
+                if [[ "${version_output%%$'\n'*}" != "NVIM v$neovim_version" ]]; then
+                    log "Extracted Neovim does not match v$neovim_version." "ERROR"
+                    return 1
+                fi
+                # GNU mv -T never nests an extraction inside an existing release.
+                # A simultaneous installer can publish the same version first.
+                mv -T "$extract_stage/squashfs-root" "$release" || [[ -d "$release" ]] || return 1
+            fi
+            version_output="$("$release/AppRun" --version)" || return 1
+            rm "$bin_stage/nvim" || return 1
+            ln -s "$release/AppRun" "$bin_stage/nvim" || return 1
+        fi
+        if [[ "${version_output%%$'\n'*}" != "NVIM v$neovim_version" ]]; then
+            log "Downloaded Neovim does not match v$neovim_version." "ERROR"
+            return 1
+        fi
+        # Both entries live in ~/.local/bin. Rename replaces the launcher
+        # atomically, including legacy symlinks into the prior extracted app.
+        mv -fT "$bin_stage/nvim" "$dest"
+    )
+
     install_neovim_release() {
         # Fallback: download from GitHub releases (no admin needed)
         log "Installing Neovim v${neovim_version} from GitHub releases..."
@@ -2548,28 +2564,8 @@ install_neovim_package() {
             rm -f /tmp/nvim-macos.tar.gz
             ln -sf "$nvim_extract_dir/bin/nvim" "$nvim_dest"
         else
-            # Linux: download appimage
             local nvim_url="https://github.com/neovim/neovim/releases/download/v${neovim_version}/nvim-linux-${arch}.appimage"
-            curl -fsSL "$nvim_url" -o "$nvim_dest" || {
-                log "Failed to download Neovim appimage." "ERROR"
-                return 1
-            }
-            chmod +x "$nvim_dest"
-
-            # Test if FUSE is available; if not, extract the appimage
-            if ! "$nvim_dest" --version &> /dev/null; then
-                log "FUSE not available, extracting appimage..."
-                local extract_dir="$HOME/.local/share/nvim-appimage"
-                rm -rf "$extract_dir" /tmp/squashfs-root
-                (cd /tmp && "$nvim_dest" --appimage-extract > /dev/null 2>&1) || {
-                    log "Failed to extract Neovim appimage." "ERROR"
-                    rm -f "$nvim_dest"
-                    return 1
-                }
-                mv /tmp/squashfs-root "$extract_dir"
-                rm -f "$nvim_dest"
-                ln -sf "$extract_dir/AppRun" "$nvim_dest"
-            fi
+            install_neovim_appimage "$nvim_url" "$nvim_dest" "$arch" || return 1
         fi
 
         export PATH="$HOME/.local/bin:$PATH"
@@ -2656,7 +2652,7 @@ install_neovim_package() {
         install_packages "neovim"
         ensure_neovim_target || return 1
     else
-        install_neovim_release
+        install_neovim_release || return 1
     fi
 
     installed_neovim_version="$(get_installed_neovim_version || true)"
@@ -2763,6 +2759,8 @@ main() {
         "install_rust_support"
         "install_swift_support"
         "install_editor_prereqs"
+        "install_spacemacs_dotfile"
+        "install_editor_symlinks"
         "install_codex_cli_native"
         "install_codex_config"
         "install_claude_code"

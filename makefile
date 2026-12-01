@@ -35,14 +35,14 @@ syntax-highlighting:
 	@./prereq_packages.sh install_syntax_highlighting
 
 spacemacs:
+	@./prereq_packages.sh install_spacemacs_dotfile
 	@echo "Triggering spacemacs build script..."
 	@./build_emacs30.sh
 
 # Editor config symlinks (early foundation step)
 editor-symlinks:
 	@echo "Creating editor symlinks..."
-	@ln -sf "$$(pwd)/.vimrc" "$$HOME/.vimrc"
-	@ln -sf "$$(pwd)/.spacemacs" "$$HOME/.spacemacs"
+	@./prereq_packages.sh install_editor_symlinks
 
 # Editor fonts and vim-plug
 editor:
@@ -173,7 +173,7 @@ claude-settings:
 	@python3 bin/claude-settings-defaults
 
 neovim:
-	@echo "Installing Neovim and configuring LazyVim (source-build default on Unix)..."
+	@echo "Installing Neovim and configuring LazyVim..."
 	@./prereq_packages.sh install_neovim
 
 neovim-source:
@@ -211,7 +211,8 @@ full-setup:
 	@$(MAKE) verify-fonts
 	@echo "Completed full system setup."
 
-# No-admin setup: full install without sudo-requiring steps
+# NO_ADMIN selects the package path for Neovim unless NEOVIM_INSTALL_MODE
+# explicitly requests a source build with the user's available toolchain.
 noadmin-setup:
 	@NO_ADMIN=true $(MAKE) full-setup
 
@@ -271,8 +272,8 @@ help:
 	@echo "  starship        - Install Starship prompt with Ayu Mirage config"
 	@echo "  syntax-highlighting - Install shell syntax highlighting (blesh/zsh-syntax-highlighting)"
 	@echo "  update-deps     - Update dependencies after Renovate PRs"
-	@echo "  neovim          - Build pinned Neovim from source + LazyVim (default Unix path)"
+	@echo "  neovim          - Install Neovim + LazyVim (package under NO_ADMIN, source otherwise)"
 	@echo "  neovim-source   - Explicit source-build alias for pinned Neovim + LazyVim"
-	@echo "  neovim-package  - Legacy package/download Neovim + LazyVim path"
+	@echo "  neovim-package  - Install Neovim + LazyVim using a package or release download"
 	@echo "  neovim-test     - Run the headless Neovim Lua specs in tests/nvim"
 	@echo "  windows-terminal-tooling - From WSL, install Windows-side psmux + Alacritty config"

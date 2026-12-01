@@ -7,10 +7,7 @@ import pathlib
 import re
 import sys
 
-try:
-    import tomllib
-except ModuleNotFoundError:  # Python < 3.11 (macOS system python3, Ubuntu 22.04)
-    tomllib = None
+from codex_toml import parse, tomllib
 
 
 HOME = pathlib.Path.home()
@@ -32,82 +29,73 @@ def atomic_write(path, content):
             os.unlink(name)
 
 
+def migrate_notify(lines, path):
+    """Remove the retired payload, preserving the app's wrapper and other arguments."""
+    if len(lines) != 1 or SHIM not in lines[0]:
+        return lines
+    line = lines[0]
+    if "--previous-notify" in line:
+        match = re.search(r'("--previous-notify"\s*,\s*)("(?:\\.|[^"\\])*")', line)
+        if match:
+            try:
+                if tomllib:
+                    encoded_previous = tomllib.loads("value = " + match.group(2))["value"]
+                else:
+                    # This value was written with json.dumps, so its
+                    # TOML basic-string escapes are also valid JSON.
+                    encoded_previous = json.loads(match.group(2))
+                previous = json.loads(encoded_previous)
+                if isinstance(previous, list) and SHIM in previous:
+                    previous = [item for item in previous if item != SHIM]
+                    encoded = json.dumps(json.dumps(previous))
+                    return [line[:match.start(2)] + encoded + line[match.end(2):]]
+            except (ValueError, KeyError):
+                pass
+        raise ValueError(f"could not safely update wrapped notify in {path}")
+    elif re.fullmatch(r'''[^=]+=\s*\[\s*["']''' + SHIM + r'''["']\s*\]\s*(?:#.*)?''', line):
+        return []
+    return lines
+
+
 def codex():
     path = HOME / ".codex/config.toml"
     if not path.is_file():
         return
     content = path.read_text()
-    lines = content.splitlines(keepends=True)
-    in_tui = False
-    saw_notifications = False
-    saw_condition = False
-    changed = False
-    result = []
-    for line in lines:
-        if line.startswith("# Stable repo-managed notification shim installed by `make ai-tools`."):
-            changed = True
-            continue
-        if line.startswith("# Native Codex TUI notifications are disabled because terminal-specific routing"):
-            changed = True
-            continue
-        if line.startswith("# is handled by the repo-managed `ai-notify-if-unfocused` dispatcher above."):
-            changed = True
-            continue
-        section = re.match(r"^\[([^]]+)\]\s*$", line)
-        if section:
-            in_tui = section.group(1) == "tui"
-        if not in_tui and re.match(r"^notify\s*=", line) and SHIM in line:
-            # The Codex app's computer-use integration wraps notify. Keep that
-            # integration and only remove its former custom-notifier payload.
-            if "--previous-notify" in line:
-                match = re.search(r'("--previous-notify"\s*,\s*)("(?:\\.|[^"\\])*")', line)
-                if match:
-                    try:
-                        if tomllib:
-                            encoded_previous = tomllib.loads("value = " + match.group(2))["value"]
-                        else:
-                            # This value was written with json.dumps, so its
-                            # TOML basic-string escapes are also valid JSON.
-                            encoded_previous = json.loads(match.group(2))
-                        previous = json.loads(encoded_previous)
-                        if isinstance(previous, list) and SHIM in previous:
-                            previous = [item for item in previous if item != SHIM]
-                            encoded = json.dumps(json.dumps(previous))
-                            result.append(line[:match.start(2)] + encoded + line[match.end(2):])
-                            changed = True
-                            continue
-                    except (ValueError, KeyError):
-                        pass
-                print(f"Could not safely update wrapped notify in {path}", file=sys.stderr)
-            elif re.match(r'^notify\s*=\s*\[\s*"' + SHIM + r'"\s*\]\s*$', line.rstrip("\n")):
-                changed = True
-                continue
-        if in_tui and re.match(r"^notifications\s*=", line):
-            saw_notifications = True
-            if line.strip() != "notifications = true":
-                line = "notifications = true\n"
-                changed = True
-        if in_tui and re.match(r"^notification_condition\s*=", line):
-            saw_condition = True
-        result.append(line)
-    if not saw_notifications or not saw_condition:
-        found_tui = False
-        for i, line in enumerate(result):
-            if line.strip() == "[tui]":
-                found_tui = True
-                additions = []
-                if not saw_notifications:
-                    additions.append("notifications = true\n")
-                if not saw_condition:
-                    additions.append('notification_condition = "unfocused"\n')
-                result[i + 1:i + 1] = additions
-                changed = True
-                break
-        if not found_tui:
-            result.extend(["\n[tui]\n", "notifications = true\n", 'notification_condition = "unfocused"\n'])
-            changed = True
-    if changed:
-        atomic_write(path, "".join(result))
+    tables = parse(content)
+    if not any(name == ("tui",) for name, _, _, _ in tables):
+        tables.append((("tui",), "[tui]", [], [""]))
+
+    lines = []
+    for name, header, entries, leading in tables:
+        lines.extend(leading)
+        if header:
+            lines.append(header)
+        if name == ("tui",):
+            keys = {key for key, _ in entries}
+            if ("notifications",) not in keys:
+                lines.append("notifications = true")
+            if ("notification_condition",) not in keys:
+                lines.append('notification_condition = "unfocused"')
+        for key, entry_lines in entries:
+            if name is None and key == ("notify",):
+                entry_lines = migrate_notify(entry_lines, path)
+            if name == ("tui",) and key == ("notifications",):
+                if not re.fullmatch(r"[^=]+=\s*true\s*(?:#.*)?", entry_lines[0]):
+                    entry_lines = ["notifications = true"]
+            lines.extend(entry_lines)
+
+    retired_comments = (
+        "# Stable repo-managed notification shim installed by `make ai-tools`.",
+        "# Native Codex TUI notifications are disabled because terminal-specific routing",
+        "# is handled by the repo-managed `ai-notify-if-unfocused` dispatcher above.",
+    )
+    updated = "\n".join(line for line in lines if not line.startswith(retired_comments))
+    if content.endswith("\n"):
+        updated += "\n"
+    if updated != content:
+        parse(updated)
+        atomic_write(path, updated)
         print(f"Updated {path}")
 
 
@@ -154,6 +142,9 @@ def unlink_legacy_helpers():
 
 
 if __name__ == "__main__":
-    codex()
+    try:
+        codex()
+    except ValueError as error:
+        sys.exit(f"Could not migrate Codex settings: {error}")
     claude()
     unlink_legacy_helpers()

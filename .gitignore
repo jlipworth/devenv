@@ -6,3 +6,4 @@ emacs-*.tar.gz
 emacs-*/
 *.elc
 .worktrees/
+__pycache__/

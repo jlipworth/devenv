@@ -16,7 +16,7 @@ import time
 import urllib.error
 import urllib.request
 
-WORKFLOWS = ("build", "layers", "lint", "noadmin")
+WORKFLOWS = ("build", "layers", "lint", "macos", "noadmin")
 REPO = "jlipworth/devenv"
 
 

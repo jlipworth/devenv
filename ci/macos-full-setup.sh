@@ -81,23 +81,16 @@ fi
 # (the parent of CI_WORKSPACE). The agent removes that directory when the job
 # ends, including on cancel, when the step is SIGKILLed and the trap below
 # never runs. Elsewhere (make macos-ci-setup), use TMPDIR.
-workspace_parent="${TMPDIR:-/tmp}"
-if [[ -n "${CI_WORKSPACE:-}" ]]; then
+workspace_parent="${MACOS_CI_WORKSPACE:-${TMPDIR:-/tmp}}"
+if [[ -z "${MACOS_CI_WORKSPACE:-}" && -n "${CI_WORKSPACE:-}" ]]; then
     woodpecker_job_dir="$(dirname "$CI_WORKSPACE")"
     if [[ "$(basename "$woodpecker_job_dir")" == woodpecker-local-* ]]; then
         workspace_parent="$woodpecker_job_dir"
-        # Runs before this fix kept the workspace in TMPDIR, so a cancelled one
-        # was never removed. The agent runs one job at a time, so none of
-        # these can belong to a live run.
-        for stale in "${TMPDIR:-/tmp}"/gnu-files-macos-ci.*; do
-            [[ -d "$stale" ]] || continue
-            echo "removing workspace left by an earlier cancelled run: $stale" >&2
-            chmod -R u+w "$stale" 2> /dev/null || true
-            rm -rf "$stale"
-        done
     fi
 fi
-workspace="${MACOS_CI_WORKSPACE:-$(mktemp -d "$workspace_parent/gnu-files-macos-ci.XXXXXX")}"
+mkdir -p -- "$workspace_parent"
+workspace_parent="$(cd -- "$workspace_parent" && pwd -P)"
+workspace="$(mktemp -d "$workspace_parent/gnu-files-macos-ci.XXXXXX")"
 keep_workspace="${MACOS_CI_KEEP_WORKSPACE:-false}"
 guard_bin="$workspace/guard-bin"
 guard_log="$workspace/host-mutation-attempts.log"
@@ -132,6 +125,8 @@ export EMACS_PREFIX="$HOME/.local/emacs"
 export EMACS_APP_DIR="$HOME/Applications"
 export MACOS_CI=true
 export NO_ADMIN=true
+# This job verifies the native source build using the runner's preinstalled toolchain.
+export NEOVIM_INSTALL_MODE=source
 export CI=true
 export CI_INSTALL=true
 export MACOS_CI_REAL_BREW="$real_brew"

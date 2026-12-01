@@ -11,7 +11,11 @@ export CI="${CI:-true}"
 export HOMEBREW_NO_AUTO_UPDATE="${HOMEBREW_NO_AUTO_UPDATE:-1}"
 export NVIM_DISABLE_AUTO_INSTALLS="${NVIM_DISABLE_AUTO_INSTALLS:-1}"
 
-TEST_HOME="${TEST_HOME:-$(mktemp -d "${TMPDIR:-/tmp}/devenv-nvim-smoke.XXXXXX")}"
+# TEST_HOME selects the parent for a fresh home, including on repeated runs.
+test_parent="${TEST_HOME:-${TMPDIR:-/tmp}}"
+mkdir -p -- "$test_parent"
+test_parent="$(cd -- "$test_parent" && pwd -P)"
+TEST_HOME="$(mktemp -d "$test_parent/devenv-nvim-smoke.XXXXXX")"
 cleanup() {
     if [[ "${KEEP_TEST_HOME:-0}" != "1" ]]; then
         rm -rf "$TEST_HOME"
@@ -37,7 +41,7 @@ fi
 
 echo "=== Step 1: install/configure Neovim ==="
 if [[ "$NVIM_INSTALL_MODE" == "source" ]]; then
-    make neovim
+    make neovim-source
 elif [[ "$NVIM_INSTALL_MODE" == "package" ]]; then
     make neovim-package
 else

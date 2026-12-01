@@ -68,7 +68,7 @@ Legend:
 | `make editor`         | User-space | Installs fonts to `~/.fonts`, sets up vim-plug |
 | `make spacemacs`    | Conditional  | User-local Emacs build (`~/.local`); needs Linuxbrew for build deps |
 | `make node-manual`  | User-space   | nvm installs to `~/.nvm` |
-| `make neovim`       | Conditional  | Source build via `build_neovim.sh` into `$NEOVIM_PREFIX` (default `~/.local/neovim`); the build toolchain (cmake, ninja, gettext, ...) comes from Linuxbrew, so this needs Linuxbrew under NO_ADMIN |
+| `make neovim`       | User-space   | Selects package mode under `NO_ADMIN=true`. Use `make neovim-source` to build with Linuxbrew or a preinstalled toolchain. |
 | `make neovim-package` | User-space | **The supported NO_ADMIN path.** `NEOVIM_INSTALL_MODE=package`; downloads the pinned Neovim release into `~/.local/bin` when no usable package manager exists |
 | `make neovim-test`  | User-space   | Headless Lua specs in `tests/nvim`; needs only an `nvim` on PATH |
 
@@ -122,26 +122,22 @@ Legend:
 
 ## Neovim under NO_ADMIN
 
-The default Unix path (`make neovim`) builds the pinned Neovim from source.
-That needs a C toolchain, cmake, ninja and gettext, which `build_neovim.sh`
-installs with `sudo apt`/`pacman` on Linux unless Linuxbrew is present — so
-under NO_ADMIN the source build only works on a machine that already has
-Linuxbrew (or the toolchain).
-
-**The supported NO_ADMIN path is `make neovim-package`**, which downloads the
-pinned Neovim release from GitHub into `~/.local/bin/nvim` and then symlinks
-`~/.config/nvim` to this repo's `nvim/` directory. Nothing touches system
-paths.
+Under `NO_ADMIN=true`, both `make neovim` and `make noadmin-setup` select
+package mode. It reuses a suitable installed Neovim, tries an available
+user-managed package manager, and falls back to the pinned release in
+`~/.local/bin/nvim`. The installer links the repository's LazyVim configuration.
+For a source build, use `make neovim-source` with Linuxbrew or a preinstalled
+C toolchain, cmake, ninja and gettext.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `NEOVIM_INSTALL_MODE` | `source` | `package` selects the download path. `make neovim-package` sets it for you |
+| `NEOVIM_INSTALL_MODE` | `package` under `NO_ADMIN=true`, otherwise `source` | Set either value explicitly to override the default. |
 | `NEOVIM_PREFIX` | `~/.local/neovim` | Install prefix for the **source** build; `build_neovim.sh` also symlinks `~/.local/bin/nvim` to it |
 | `NEOVIM_VERSION` | from `versions.conf` | Environment override of the pinned target version; honored by both `build_neovim.sh` and the package path |
 | `NEOVIM_MIN_VERSION` | from `versions.conf` | Minimum acceptable version (the VimTeX floor); the package path fails rather than leaving an older Neovim in place |
 | `NEOVIM_FORCE_REBUILD` | `false` | `true` rebuilds from source even when the pinned version is already installed at `$NEOVIM_PREFIX` |
 | `DRY_RUN` | `false` | `build_neovim.sh` reads it from the environment as well as from its `--verify` / `--check` / `--dry-run` flags |
-| `NVIM_INSTALL_MODE` | `source` | Read by `ci/neovim-smoke.sh` only, to pick between `make neovim` and `make neovim-package` |
+| `NVIM_INSTALL_MODE` | `source` | Selects `make neovim-source` or `make neovim-package` in `ci/neovim-smoke.sh`. |
 
 Two related tools:
 

@@ -273,6 +273,79 @@ get_shell_name() {
     esac
 }
 
+# Preserve the original file (including a stale or dangling symlink) before
+# installing a repo dotfile. Backups live next to the original so relative
+# symlinks keep their meaning. mktemp avoids overwriting an earlier backup.
+install_dotfile_link() {
+    local source_file="$1" destination="$2" backup=""
+    if [[ ! -f "$source_file" ]]; then
+        log "Missing dotfile source: $source_file" "ERROR"
+        return 1
+    fi
+    if [[ -L "$destination" && "$destination" -ef "$source_file" ]]; then
+        return 0
+    fi
+    if [[ -e "$destination" || -L "$destination" ]]; then
+        if [[ ! -f "$destination" && ! -L "$destination" ]]; then
+            log "Expected a file or symlink at $destination." "ERROR"
+            return 1
+        fi
+        backup=$(mktemp "${destination}.backup.XXXXXXXX") || return 1
+        if ! mv -f "$destination" "$backup"; then
+            rm -f "$backup"
+            return 1
+        fi
+        log "Preserved $destination at $backup."
+    fi
+    if ! ln -s "$source_file" "$destination"; then
+        if [[ -n "$backup" && ! -e "$destination" && ! -L "$destination" ]]; then
+            mv "$backup" "$destination" || return 1
+        fi
+        return 1
+    fi
+}
+
+# Only move the exact alias guards emitted by previous installations. A custom
+# guard can be nested in shell logic and must keep its original position.
+ensure_shell_aliases_last() {
+    python3 - "$1" << 'PY'
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import tempfile
+
+path = Path(sys.argv[1]).resolve()
+original = path.read_bytes() if path.exists() else b""
+header = b"# Load custom shell aliases"
+current_header = header + " (MUST be last — ble.sh attaches here)".encode()
+guard = b"\nif [ -f ~/.shell_aliases ]; then\n    source ~/.shell_aliases\nfi"
+managed = re.compile(b"^(?:" + re.escape(header) + b"|" + re.escape(current_header) +
+                     b")" + re.escape(guard) + b"(?:\n|$)", re.MULTILINE)
+remaining = managed.sub(b"", original)
+custom_source = re.compile(rb"(?:^|[;\s])(?:source|\.)\s+[^;#]*\.shell_aliases")
+if remaining == original and any(custom_source.search(line) for line in original.splitlines()
+                                 if not line.lstrip().startswith(b"#")):
+    # This guard belongs to the user. Its original scope and position matter.
+    sys.exit(0)
+separator = b"" if not remaining or remaining.endswith(b"\n") else b"\n"
+updated = remaining + separator + current_header + guard + b"\n"
+
+if updated != original:
+    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o600
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
+    try:
+        with os.fdopen(fd, "wb") as output:
+            os.fchmod(output.fileno(), mode)
+            output.write(updated)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+PY
+}
+
 # Add a directory to PATH in shell RC file (idempotent)
 # Usage: add_to_path "/path/to/dir" "Comment for the export"
 add_to_path() {

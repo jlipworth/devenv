@@ -34,6 +34,9 @@ enabled_tools = ["evaluate_javascript"]
 
 [projects."/tmp/two"]
 trust_level = "trusted"
+
+  [profiles.work] # indented local profile
+model = "work-only"
 EOF
 
 # State left by older installs: the instructions link that fed
@@ -61,7 +64,8 @@ assert "evaluate_javascript" not in text
 # Repo-defined keys win; local-only keys and tables survive. The repo leaves
 # model choice to each machine, so a local model is kept.
 assert 'model = "local-old-value"' in text
-assert text.count("\nmodel = ") == 1
+assert text.split("[agents]", 1)[0].count('\nmodel = "local-old-value"') == 1
+assert '  [profiles.work] # indented local profile\nmodel = "work-only"' in text
 assert 'approval_policy = "never"' in text
 assert 'notify = ["/Applications/Some.app/wrapper", "turn-ended"]' in text
 assert text.count("[tui]") == 1
@@ -134,6 +138,53 @@ cmp "$tmp/odd-before.toml" "$tmp/odd-home/.codex/config.toml"
 grep -q "left it unchanged" "$tmp/odd-install.log"
 # The unchanged config still names the legacy link, so it must survive.
 [[ -L "$tmp/odd-home/.codex/instructions.md" ]]
+
+# Failed transformations must preserve a user's symlink and the target bytes.
+mv "$tmp/odd-home/.codex/config.toml" "$tmp/odd-target.toml"
+ln -s "$tmp/odd-target.toml" "$tmp/odd-home/.codex/config.toml"
+HOME="$tmp/odd-home" GNU_DIR="$repo_root" CODEX_CONFIG_OS=Darwin \
+    "$repo_root/prereq_packages.sh" install_codex_config > "$tmp/symlink-install.log" 2>&1
+[[ -L "$tmp/odd-home/.codex/config.toml" ]]
+if HOME="$tmp/odd-home" python3 "$repo_root/bin/use-native-ai-notifications" > "$tmp/odd-migrate.log" 2>&1; then
+    echo "Unsupported notification config was accepted" >&2
+    exit 1
+fi
+cmp "$tmp/odd-before.toml" "$tmp/odd-target.toml"
+
+# Each table keeps its own keys. A header comment, indentation, and a
+# multiline local array must survive migration and a second run.
+mkdir -p "$tmp/migrate/.codex"
+config="$tmp/migrate/.codex/config.toml"
+cat > "$config" << 'EOF'
+notify = ["ai-notify-if-unfocused"]
+
+  [tui] # display options
+  notifications = false
+  status_line = [
+    "model",
+  ]
+  [profiles.work] # profile overrides
+  notify = ["ai-notify-if-unfocused"]
+  notifications = false
+EOF
+HOME="$tmp/migrate" python3 "$repo_root/bin/use-native-ai-notifications"
+grep -Fxq '  [tui] # display options' "$config"
+[[ "$(grep -c 'ai-notify-if-unfocused' "$config")" == 1 ]]
+python3 - "$config" << 'PY'
+import sys
+from pathlib import Path
+
+text = Path(sys.argv[1]).read_text()
+expected = [
+    'notification_condition = "unfocused"', 'notifications = true',
+    '  status_line = [', '    "model",', '  ]',
+]
+assert text.split('  [tui] # display options\n')[1].split('  [profiles.work]')[0].splitlines() == expected
+assert text.endswith('  notify = ["ai-notify-if-unfocused"]\n  notifications = false\n')
+PY
+cp "$config" "$tmp/first-migration.toml"
+HOME="$tmp/migrate" python3 "$repo_root/bin/use-native-ai-notifications"
+cmp "$config" "$tmp/first-migration.toml"
 
 # full-setup reaches prereq-layers-all, whose ai-tools layer invokes this installer.
 make -C "$repo_root" -n full-setup > "$tmp/full-setup-dry-run.log"
