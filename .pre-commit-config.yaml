@@ -14,6 +14,8 @@ repos:
             \.codex_config\.toml|
             check_codex_config\.sh|
             bin/codex-config-merge|
+            bin/codex_toml\.py|
+            bin/use-native-ai-notifications|
             prereq_packages\.sh|
             makefile|
             tests/codex_config_spec\.sh

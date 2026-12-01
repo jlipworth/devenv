@@ -21,6 +21,8 @@ depends_on:
     optional: true
   - name: layers
     optional: true
+  - name: macos
+    optional: true
   - name: noadmin
     optional: true
 

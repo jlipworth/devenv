@@ -18,6 +18,7 @@ when:
         - jal-functions.el
         - snippets/**
         - nvim/**
+        - tests/nvim/**
         - ci/neovim-smoke.sh
         - ci/nvim-wait-for-mason.lua
         - ci/spacemacs-smoke.sh

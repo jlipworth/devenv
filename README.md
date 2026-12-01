@@ -123,12 +123,14 @@ CI is split across Woodpecker pipeline files under `.woodpecker/`.
 - `lint.yml` runs shellcheck, the Codex config guard, and the macOS pipeline policy check (formatting, YAML and Markdown checks run via pre-commit)
 
 Neovim coverage includes a Linux headless smoke script at `ci/neovim-smoke.sh`.
-macOS has a guarded native pipeline that remains manual-only until the labelled runner is enrolled; see `docs/MACOS_CI.md`.
+Set `TEST_HOME` to choose its parent directory and `KEEP_TEST_HOME=1` to retain the generated home.
+The guarded native macOS workflow runs on matching pushes to `master`, manual runs on `master`, and the weekly cron. [Native macOS CI](docs/MACOS_CI.md)
 
 ## Documentation
 
 | File                                         | Description                                |
 |----------------------------------------------|--------------------------------------------|
+| [Maintainer handoff](docs/MAINTAINER_HANDOFF.md) | December 2026 repository review, verified failure cases, and repair priorities |
 | [AGENTS.md](AGENTS.md)                       | AI agent reference (CLAUDE.md links to it) |
 | [docs/ALIASES.md](docs/ALIASES.md)           | Shell aliases for modern CLI tools         |
 | [docs/BASH_TO_ZSH_MIGRATION_RUNBOOK.md](docs/BASH_TO_ZSH_MIGRATION_RUNBOOK.md) | Bash to zsh migration runbook |

@@ -31,8 +31,8 @@ export SPACEMACS_SMOKE_ACTIVE_ELPA_MIRROR="$elpa_mirror"
 # That also skips early-init.el, which is now the only place Spacemacs
 # defines `dotspacemacs-directory'; loading init.el alone fails with a
 # void-variable error in core-dotspacemacs.el.
-# Spacemacs logs package install failures and carries on, so fail on its
-# error count rather than only on a crash.
+# The fork runs dotspacemacs/user-config from emacs-startup-hook. In batch
+# mode run that hook explicitly before reading Spacemacs' error count.
 early_init_load=()
 if [[ -f "$spacemacs_dir/early-init.el" ]]; then
     early_init_load=(--load "$spacemacs_dir/early-init.el")
@@ -52,7 +52,13 @@ fi
                                                  nil nil (function equal))
                                       (format "%s/%s/" mirror name)))))))' \
     --load "$spacemacs_dir/init.el" \
+    --eval '(run-hooks (quote emacs-startup-hook))' \
     --eval '(when (bound-and-true-p configuration-layer-error-count)
               (message "Spacemacs reported %d install/load errors" configuration-layer-error-count)
               (kill-emacs 1))' \
+    --eval '(unless (featurep (quote jal-functions))
+              (error "Tracked user config did not load jal-functions"))' \
+    --eval '(unless (eq (lookup-key spacemacs-default-map (kbd "is"))
+                        (quote jal/helm-yas-insert-snippet))
+              (error "SPC i s did not resolve to jal/helm-yas-insert-snippet"))' \
     --eval '(progn (message "Spacemacs smoke passed") (kill-emacs 0))'

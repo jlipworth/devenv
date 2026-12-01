@@ -30,13 +30,13 @@ requests must never run on this local backend.
 - installs the test Emacs under a disposable `EMACS_PREFIX`;
 - redirects npm global installs into that disposable home;
 - sets `NO_ADMIN=true`, `CI=true`, and `CI_INSTALL=true`;
+- explicitly selects the Neovim source build using the runner's toolchain;
 - replaces `brew` with a read-only facade;
 - replaces `sudo` with a deny guard;
 - deletes the workspace after the job, including on failure. Under Woodpecker
   the workspace lives in the agent's per-job directory, which the agent removes
   even when a cancelled step is SIGKILLed past the script's trap. The Go module
-  cache is kept writable (`GOFLAGS=-modcacherw`) so that removal succeeds, and
-  workspaces left in `TMPDIR` by older cancelled runs are removed at start.
+  cache is kept writable (`GOFLAGS=-modcacherw`) so that removal succeeds.
 
 Homebrew dependencies are runner prerequisites. The CI job may query them, but
 it cannot install, update, remove, link, or start Homebrew services. Calls such
@@ -125,7 +125,8 @@ For one-off diagnosis, retain the workspace:
 MACOS_CI_KEEP_WORKSPACE=true make macos-ci-setup
 ```
 
-The script prints the retained path. This should not be enabled in routine CI
+Set `MACOS_CI_WORKSPACE` to choose the parent directory for the generated
+workspace. The script prints the retained child's path. This should not be enabled in routine CI
 because Emacs builds and package downloads consume substantial disk space.
 
 ## Local guard tests

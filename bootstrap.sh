@@ -41,7 +41,7 @@ echo "  cd $INSTALL_DIR && make spacemacs     # Emacs + Spacemacs"
 echo "  cd $INSTALL_DIR && make full-setup    # Complete installation (all layers)"
 echo "  cd $INSTALL_DIR && make help          # Show all options"
 echo ""
-echo "Install Emacs + Spacemacs now? [y/N]"
+echo "Install Emacs + Spacemacs with the repository's .spacemacs config now? [y/N]"
 # Under `curl | bash`, stdin is the script itself, so ask the terminal instead.
 # With no terminal available, default to N.
 response=""

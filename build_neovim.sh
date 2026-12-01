@@ -176,7 +176,7 @@ configure_neovim_build() {
 }
 
 ensure_build_dependencies() {
-    if [[ "$OS" == "Linux" && "$DISTRO" == "arch" ]]; then
+    if [[ "$OS" == "Linux" && "$DISTRO" == "arch" ]] && ! no_admin_mode; then
         log "Installing Neovim source-build dependencies on Arch Linux…"
 
         local pacman_cmd="sudo pacman"
