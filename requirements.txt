@@ -9,7 +9,7 @@ debugpy>=1.8.22
 # Code quality tools
 autoflake>=2.4.0
 flake8>=7.5.0
-isort>=5.13.2
+isort>=9.0.2
 ruff>=0.17.6
 pre-commit>=4.7.0
 
