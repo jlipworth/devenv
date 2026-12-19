@@ -165,10 +165,9 @@ These are inherently system-level and cannot be moved to user space:
 The `noadmin` CI pipeline (`.woodpecker/noadmin.yml`) runs smoke tests in a
 non-root Debian container with Linuxbrew pre-installed and no sudo. It validates:
 
-- `cli_tools` — core tools install, system extras skipped
+- `system-prereq` — CLI core tools install and system extras skipped (`cli_tools`), Node present, syntax highlighting validated, starship present, ksshaskpass skipped
 - `r` — R installs via Linuxbrew
 - `latex_tooling` — texlab available
-- `system-prereq` — Node present, syntax highlighting validated, starship present, ksshaskpass skipped
 - `noadmin-neovim` — runs `ci/neovim-smoke.sh` with `NVIM_INSTALL_MODE=package`
   (so it exercises `make neovim-package`) and asserts the `NVIM v...` banner in
   the job log

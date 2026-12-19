@@ -19,11 +19,13 @@ for run in first second; do
             printf archive > "$HOME/.cargo/registry/cache/crate"
             printf archive > "$HOME/.opam/download-cache/package"
             printf archive > "$npm_config_cache/package"
+            printf archive > "$UV_CACHE_DIR/wheel"
             mkdir -p "$HOME/.cargo/bin" "$HOME/.cargo/registry/src" "$HOME/.opam/default"
         else
             [[ "$(cat "$HOME/.cargo/registry/cache/crate")" == archive ]]
             [[ "$(cat "$HOME/.opam/download-cache/package")" == archive ]]
             [[ "$(cat "$npm_config_cache/package")" == archive ]]
+            [[ "$(cat "$UV_CACHE_DIR/wheel")" == archive ]]
             [[ ! -e "$HOME/.cargo/bin" && ! -e "$HOME/.cargo/registry/src" ]]
             [[ ! -e "$HOME/.opam/default" ]]
         fi

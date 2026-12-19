@@ -59,24 +59,6 @@ fi
 # 1) Install dependencies
 # -----------------------------------------------------------------------------
 
-# Function to detect available GCC version on Linux
-detect_linux_gcc_version() {
-    local gcc_version
-    # Try to find the highest installed gcc version
-    if command -v gcc &> /dev/null; then
-        gcc_version=$(gcc -dumpversion | cut -d. -f1)
-    else
-        # Fallback: check for versioned gcc binaries
-        for v in 14 13 12 11; do
-            if command -v "gcc-$v" &> /dev/null; then
-                gcc_version=$v
-                break
-            fi
-        done
-    fi
-    echo "${gcc_version:-11}"
-}
-
 if [[ "$OS" == "Linux" && "$DISTRO" == "arch" ]] && ! no_admin_mode; then
     # Arch Linux build dependencies
     log "Installing dependencies on Arch Linux…"
@@ -225,15 +207,15 @@ elif [[ "$OS" == "Linux" ]]; then
             log "Homebrew not found, falling back to apt (requires sudo)…" "WARNING"
 
             if [[ "$CI" == "true" ]] || [[ $(id -u) -eq 0 ]]; then
-                APT_CMD="apt"
+                APT_CMD="apt-get"
             else
-                APT_CMD="sudo apt"
+                APT_CMD="sudo apt-get"
             fi
 
-            $APT_CMD update
+            $APT_CMD update -qq
 
             # First install build-essential to get default gcc
-            $APT_CMD install -y build-essential
+            $APT_CMD install -y --no-install-recommends build-essential
 
             # Detect GCC version to install matching libgccjit
             if [[ "$GCC_VERSION" == "auto" || -z "$GCC_VERSION" ]]; then
@@ -242,7 +224,7 @@ elif [[ "$OS" == "Linux" ]]; then
             log "Detected GCC version: $GCC_VERSION"
 
             log "Installing build packages..."
-            $APT_CMD install -y \
+            $APT_CMD install -y --no-install-recommends \
                 cmake pkg-config libgtk-3-dev libgnutls28-dev \
                 libxpm-dev libncurses-dev libharfbuzz-dev libtree-sitter-dev \
                 wget tar "libgccjit-${GCC_VERSION}-dev" autoconf automake texinfo libsqlite3-dev libx11-dev \
@@ -462,11 +444,7 @@ fi
 
 log "Compiling Emacs (this may take 20-40 minutes)..."
 log "Started compilation at: $(date)"
-if [[ "$OS" == "Darwin" ]]; then
-    NPROC=$(sysctl -n hw.ncpu)
-else
-    NPROC=$(nproc)
-fi
+NPROC=$(get_nproc)
 log "Using $NPROC parallel jobs"
 make -j"$NPROC"
 log "Compilation finished at: $(date)" "SUCCESS"

@@ -86,14 +86,14 @@ elif grep -qi 'arch\|endeavour\|manjaro' /etc/os-release 2> /dev/null; then
     fi
 elif grep -qi 'debian\|ubuntu\|mint' /etc/os-release 2> /dev/null; then
     DISTRO="debian"
-    INSTALL_CMD="sudo apt install -y"
+    INSTALL_CMD="sudo apt-get install -y --no-install-recommends"
     BREW_MANUAL_CMD="brew install"
     CASK_CMD="$INSTALL_CMD" # Placeholder, since Linux doesn't use cask
     PIP_CMD="pipx install --include-deps"
     NODE_CMD="npm"
-    UPDATE_CMD="sudo apt update -qq"
+    UPDATE_CMD="sudo apt-get update -qq"
     CHECK_UPGRADE_CMD="apt list --upgradable 2>/dev/null | grep"
-    UPGRADE_CMD="sudo apt install --only-upgrade -y"
+    UPGRADE_CMD="sudo apt-get install --only-upgrade -y --no-install-recommends"
 elif grep -qi 'fedora\|rhel\|centos' /etc/os-release 2> /dev/null; then
     DISTRO="fedora"
     log "Fedora-based. Not tested. Use at your own risk." "WARNING"
@@ -116,6 +116,11 @@ fi
 # User-local tool configuration (avoid sudo for npm globals, etc.)
 # On Linux, always use a user-local npm prefix to avoid needing sudo.
 # =============================================================================
+# Skip redundant npm audit POSTs and funding messages during automated installs
+# without changing CLI flags (so mocked npm specs see standard arguments).
+export npm_config_fund="${npm_config_fund:-false}"
+export npm_config_audit="${npm_config_audit:-false}"
+
 if [[ "$OS" == "Linux" ]]; then
     NPM_GLOBAL_DIR="$HOME/.npm-global"
     mkdir -p "$NPM_GLOBAL_DIR"
@@ -127,6 +132,29 @@ if [[ "$OS" == "Linux" ]]; then
     # Ensure user bin directories are on PATH (npm, pipx, go, Emacs, etc.)
     export PATH="$HOME/.local/bin:$NPM_GLOBAL_DIR/bin:$HOME/go/bin:$PATH"
 fi
+
+get_nproc() {
+    if [[ "$OS" == "Darwin" ]]; then
+        sysctl -n hw.ncpu 2> /dev/null || echo 4
+    else
+        nproc 2> /dev/null || echo 4
+    fi
+}
+
+detect_linux_gcc_version() {
+    local gcc_version="" v
+    if command -v gcc &> /dev/null; then
+        gcc_version=$(gcc -dumpversion | cut -d. -f1)
+    else
+        for v in 15 14 13 12 11; do
+            if command -v "gcc-$v" &> /dev/null; then
+                gcc_version=$v
+                break
+            fi
+        done
+    fi
+    echo "${gcc_version:-11}"
+}
 
 activate_default_node() {
     # A system/Homebrew Node being present does not mean the configured nvm
@@ -200,23 +228,23 @@ is_installed() {
         return 0
     fi
 
-    # 2) Package-manager-backed checks for package-name dependencies.
-    # Use brew when present (macOS Homebrew and Linuxbrew).
-    if command -v brew &> /dev/null; then
-        if brew list --versions "$name" &> /dev/null; then
-            log "$name is installed via Homebrew."
-            return 0
-        fi
-    fi
-
-    if [[ "$DISTRO" == "debian" ]] && command -v dpkg &> /dev/null; then
-        if dpkg -s "$name" &> /dev/null; then
+    # 2) Fast native Linux package-manager checks (~5ms) before invoking Homebrew's Ruby CLI.
+    if [[ "$DISTRO" == "debian" ]] && command -v dpkg-query &> /dev/null; then
+        if [[ "$(dpkg-query -W -f='${Status}' "$name" 2> /dev/null)" == "install ok installed" ]]; then
             log "$name package is installed (dpkg)."
             return 0
         fi
     elif [[ "$DISTRO" == "arch" ]] && command -v pacman &> /dev/null; then
         if pacman -Qi "$name" &> /dev/null; then
             log "$name package is installed (pacman)."
+            return 0
+        fi
+    fi
+
+    # 3) Homebrew (macOS and Linuxbrew).
+    if command -v brew &> /dev/null; then
+        if brew list --versions "$name" &> /dev/null; then
+            log "$name is installed via Homebrew."
             return 0
         fi
     fi
@@ -431,9 +459,13 @@ add_to_shell_rc_block() {
     fi
 }
 
-# General function to install multiple packages
+# General function to install multiple packages (batched for speed)
+_PACKAGES_UPDATED="${_PACKAGES_UPDATED:-false}"
+
 install_packages() {
-    local updated=false
+    local package
+    local to_install=()
+    local already_installed=()
 
     if [[ "$OS" == "Linux" ]] && no_admin_mode; then
         log "NO_ADMIN=true: skipping Linux system package installation attempts." "WARNING"
@@ -447,59 +479,160 @@ install_packages() {
         return 0
     fi
 
-    # Run update once, only if needed
-    if [[ "$updated" == "false" ]]; then
+    for package in "$@"; do
+        if ! is_installed "$package"; then
+            to_install+=("$package")
+        else
+            already_installed+=("$package")
+        fi
+    done
+
+    # Run package index refresh at most once per process, only when needed.
+    if [[ "$_PACKAGES_UPDATED" == "false" ]]; then
         if [[ "$DISTRO" == "arch" ]]; then
             log "Skipping metadata-only refresh on Arch (avoid partial-upgrade state)"
         elif [[ "$OS" == "Darwin" && "${MACOS_CI:-false}" == "true" ]]; then
             log "MACOS_CI=true: using runner-provisioned Homebrew metadata"
-        else
+        elif [[ ${#to_install[@]} -gt 0 || "${CI:-false}" != "true" ]]; then
             log "Checking for new repositories..."
             $UPDATE_CMD
         fi
-        updated=true
+        _PACKAGES_UPDATED=true
     fi
-    for package in "$@"; do
-        if ! is_installed "$package"; then
-            log "$package not found. Installing..."
-            $INSTALL_CMD "$package" || echo "Error installing $package."
-        else
-            log "$package is already installed. Checking for updates..."
 
-            # Check if the package needs an update (without unsafe eval)
-            if [[ "$DISTRO" == "debian" ]]; then
-                # Check apt upgradable list for this package
-                if apt list --upgradable 2> /dev/null | grep -q "^${package}/"; then
-                    log "$package has an update available. Updating..."
-                    sudo apt install --only-upgrade -y "$package" || echo "Error updating $package."
-                else
-                    log "$package is up-to-date."
-                fi
-            elif [[ "$DISTRO" == "arch" ]]; then
-                # Avoid per-package upgrades on Arch to prevent partial-upgrade conflicts.
-                # Run a full upgrade separately (safe-update or pacman -Syu).
-                if pacman -Qu "$package" 2> /dev/null | grep -q "^${package}"; then
-                    log "$package has an update available."
-                    log "Skipping per-package upgrade on Arch; run full system upgrade (safe-update or sudo pacman -Syu)." "WARNING"
-                else
-                    log "$package is up-to-date."
-                fi
-            elif [[ "$OS" == "Darwin" ]]; then
-                if [[ "${MACOS_CI:-false}" == "true" ]]; then
-                    log "$package is runner-provisioned; skipping host upgrades in macOS CI."
-                # Ask about this package by name: brew resolves short names of
-                # tap formulas (terraform -> hashicorp/tap/terraform), whereas
-                # the full outdated list prints them tap-qualified.
-                elif brew outdated --quiet "$package" 2> /dev/null | grep -q .; then
-                    log "$package has an update available. Updating..."
-                    brew upgrade "$package" || echo "Error updating $package."
-                else
-                    log "$package is up-to-date."
-                fi
+    if [[ ${#to_install[@]} -gt 0 ]]; then
+        log "Installing missing packages: ${to_install[*]}..."
+        if ! $INSTALL_CMD "${to_install[@]}"; then
+            log "Batch install failed; retrying packages individually..." "WARNING"
+            for package in "${to_install[@]}"; do
+                $INSTALL_CMD "$package" || echo "Error installing $package."
+            done
+        fi
+    fi
+
+    if [[ ${#already_installed[@]} -eq 0 ]]; then
+        return 0
+    fi
+
+    if [[ "$OS" == "Darwin" && "${MACOS_CI:-false}" == "true" ]]; then
+        for package in "${already_installed[@]}"; do
+            log "$package is runner-provisioned; skipping host upgrades in macOS CI."
+        done
+        return 0
+    fi
+
+    if [[ "${CI:-false}" == "true" ]]; then
+        log "CI=true: skipping upgrades for already-installed packages (${already_installed[*]})."
+        return 0
+    fi
+
+    if [[ "$DISTRO" == "debian" ]]; then
+        local upgradable_list
+        local to_upgrade=()
+        upgradable_list="$(apt list --upgradable 2> /dev/null || true)"
+        for package in "${already_installed[@]}"; do
+            if printf '%s\n' "$upgradable_list" | grep -q "^${package}/"; then
+                to_upgrade+=("$package")
             else
                 log "$package is up-to-date."
             fi
+        done
+        if [[ ${#to_upgrade[@]} -gt 0 ]]; then
+            log "Updating packages: ${to_upgrade[*]}..."
+            $UPGRADE_CMD "${to_upgrade[@]}" || echo "Error updating ${to_upgrade[*]}."
+        fi
+    elif [[ "$DISTRO" == "arch" ]]; then
+        local upgradable_list
+        upgradable_list="$(pacman -Qu "${already_installed[@]}" 2> /dev/null || true)"
+        for package in "${already_installed[@]}"; do
+            if printf '%s\n' "$upgradable_list" | grep -q "^${package} "; then
+                log "$package has an update available."
+                log "Skipping per-package upgrade on Arch; run full system upgrade (safe-update or sudo pacman -Syu)." "WARNING"
+            else
+                log "$package is up-to-date."
+            fi
+        done
+    elif [[ "$OS" == "Darwin" ]]; then
+        local outdated_list
+        local to_upgrade=()
+        # Query by package name so tap-qualified formulas resolve properly,
+        # in one Homebrew invocation instead of one per package.
+        outdated_list="$(brew outdated --quiet "${already_installed[@]}" 2> /dev/null || true)"
+        for package in "${already_installed[@]}"; do
+            if printf '%s\n' "$outdated_list" | grep -Eq "(^|/)${package}$"; then
+                to_upgrade+=("$package")
+            else
+                log "$package is up-to-date."
+            fi
+        done
+        if [[ ${#to_upgrade[@]} -gt 0 ]]; then
+            log "Updating Homebrew packages: ${to_upgrade[*]}..."
+            brew upgrade "${to_upgrade[@]}" || echo "Error updating ${to_upgrade[*]}."
+        fi
+    fi
+}
 
+# Install one or more global npm packages in a single batched invocation,
+# falling back to per-package installs if the batch fails.
+npm_install_global() {
+    if [[ $# -eq 0 ]]; then
+        return 0
+    fi
+    if "$NODE_CMD" install -g "$@"; then
+        return 0
+    fi
+    if [[ $# -eq 1 ]]; then
+        return 1
+    fi
+    log "Batch npm install failed; retrying packages individually..." "WARNING"
+    local pkg
+    for pkg in "$@"; do
+        "$NODE_CMD" install -g "$pkg" || log "Error installing $pkg." "WARNING"
+    done
+}
+
+# Install or upgrade Python CLI tools listed in requirements.txt using uv or pipx.
+# Usage: install_python_requirements_tools <uv|pipx> [upgrade: true|false]
+install_python_requirements_tools() {
+    local py_tool="$1"
+    local upgrade="${2:-false}"
+    local requirements_file="$GNU_DIR/requirements.txt"
+    local specs=()
+    local line spec pkg_name
+
+    if [[ -f "$requirements_file" ]]; then
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            # Strip leading/trailing whitespace
+            spec="${line#"${line%%[![:space:]]*}"}"
+            spec="${spec%"${spec##*[![:space:]]}"}"
+            [[ -z "$spec" || "$spec" == \#* ]] && continue
+            specs+=("$spec")
+        done < "$requirements_file"
+    else
+        log "requirements.txt not found. Using fallback Python tool list..." "WARNING"
+        specs=("pyright" "debugpy" "autoflake" "flake8" "isort" "jupytext")
+    fi
+
+    for spec in "${specs[@]}"; do
+        # Extract bare package name (strip [extras] and version specifiers)
+        pkg_name="${spec%%\[*}"
+        pkg_name="${pkg_name%%[><=!]*}"
+        pkg_name="${pkg_name%"${pkg_name##*[![:space:]]}"}"
+
+        if [[ "$py_tool" == "uv" ]]; then
+            log "Installing $pkg_name via uv..."
+            if [[ "$upgrade" == "true" ]]; then
+                uv tool install --force --upgrade "$spec" || log "Error installing $pkg_name via uv." "WARNING"
+            else
+                uv tool install --force "$spec" || log "Error installing $pkg_name via uv." "WARNING"
+            fi
+        else
+            log "Installing $pkg_name via pipx..."
+            if [[ "$upgrade" == "true" ]]; then
+                $PIP_CMD --force "$spec" || log "Error installing $pkg_name via pipx." "WARNING"
+            else
+                $PIP_CMD "$spec" || log "Error installing $pkg_name via pipx." "WARNING"
+            fi
         fi
     done
 }
@@ -516,14 +649,19 @@ install_aur_packages() {
         return 1
     fi
 
+    local to_install=()
+    local package
     for package in "$@"; do
         if ! is_installed "$package"; then
-            log "$package not found. Installing from AUR..."
-            $AUR_CMD "$package" || echo "Error installing AUR package $package."
+            to_install+=("$package")
         else
             log "$package is already installed."
         fi
     done
+    if [[ ${#to_install[@]} -gt 0 ]]; then
+        log "Installing AUR packages: ${to_install[*]}..."
+        $AUR_CMD "${to_install[@]}" || echo "Error installing AUR packages: ${to_install[*]}."
+    fi
 }
 
 # =============================================================================

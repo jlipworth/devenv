@@ -1,5 +1,6 @@
 # OCaml layer
 # Install: brew bundle --file=brewfiles/Brewfile.ocaml
+# Only opam is needed here; install_ocaml_toolchain.sh installs the pinned
+# ocaml-base-compiler switch directly, so a separate system ocaml bottle is unused.
 
-brew "ocaml"
 brew "opam"

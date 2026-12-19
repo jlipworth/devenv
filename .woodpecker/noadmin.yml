@@ -17,32 +17,29 @@
 # - Steps run under the image's /bin/sh (dash), which has no pipefail, so each
 #   `cmd | tee log` runs in bash -o pipefail to keep cmd's exit status.
 
-# Branch pushes are covered by their pull request. Changes that cannot affect
-# the installers (docs, Windows and macOS-only files, other workflows) skip
-# this workflow; the weekly cron runs it regardless.
+# Branch pushes are covered by their pull request. Only files exercised by the
+# NO_ADMIN smoke targets trigger this workflow; manual and weekly cron runs
+# execute every step regardless of paths.
 when:
   - event: push
     branch: master
     path: &paths
-      exclude:
-        - "**/*.md"
-        - docs/**
-        - LICENSE
-        - .claude/**
-        - "*.ps1"
-        - alacritty.windows.toml
-        - renovate.json
-        - .pre-commit-config.yaml
-        - .woodpecker/build.yml
-        - .woodpecker/lint.yml
-        - .woodpecker/macos.yml
-        - .woodpecker/notify.yml
-        - .woodpecker/renovate.yml
-        - .woodpecker/layers.yml
-        - ci/macos-*
-        - ci/spacemacs-smoke.sh
-        - ci/validate-macos-pipeline.py
-        - tests/**
+      include:
+        - prereq_packages.sh
+        - common_utils.sh
+        - makefile
+        - versions.conf
+        - .woodpecker/noadmin.yml
+        - brewfiles/Brewfile.cli_tools
+        - brewfiles/Brewfile.latex
+        - .blerc
+        - .shell_aliases
+        - .tmux.conf.local
+        - ghostty/**
+        - starship.toml
+        - nvim/**
+        - ci/neovim-smoke.sh
+        - ci/nvim-wait-for-mason.lua
   - event: pull_request
     path: *paths
   - event: manual
@@ -51,30 +48,27 @@ when:
 
 variables:
   - &noadmin_image "jlipworth/gnu-files-noadmin:2026.10.06"
+  - &noadmin_env
+    CI: "true"
+    NO_ADMIN: "true"
+    DEBIAN_FRONTEND: noninteractive
+  - &shared_when
+    - event: [push, pull_request]
+      path:
+        include:
+          - prereq_packages.sh
+          - common_utils.sh
+          - makefile
+          - versions.conf
+          - .woodpecker/noadmin.yml
+    - event: [manual, cron]
 
 steps:
-  - name: noadmin-cli-tools
-    image: *noadmin_image
-    depends_on: []
-    environment:
-      CI: "true"
-      NO_ADMIN: "true"
-      DEBIAN_FRONTEND: noninteractive
-    commands:
-      - set -eu
-      - bash -o pipefail -c 'make cli_tools 2>&1 | tee cli_tools.log'
-      - 'grep -q "NO_ADMIN=true: skipping CLI system-integration extras" cli_tools.log'
-      - grep -q "Shell syntax highlighting setup complete" cli_tools.log
-      - test -d "$HOME/.tmux"
-      - command -v starship
-
   - name: noadmin-r
     image: *noadmin_image
     depends_on: []
-    environment:
-      CI: "true"
-      NO_ADMIN: "true"
-      DEBIAN_FRONTEND: noninteractive
+    environment: *noadmin_env
+    when: *shared_when
     commands:
       - set -eu
       - bash -o pipefail -c 'make r 2>&1 | tee r.log'
@@ -84,29 +78,54 @@ steps:
   - name: noadmin-latex-tooling
     image: *noadmin_image
     depends_on: []
-    environment:
-      CI: "true"
-      NO_ADMIN: "true"
-      DEBIAN_FRONTEND: noninteractive
+    environment: *noadmin_env
+    when:
+      - event: [push, pull_request]
+        path:
+          include:
+            - prereq_packages.sh
+            - common_utils.sh
+            - makefile
+            - versions.conf
+            - .woodpecker/noadmin.yml
+            - brewfiles/Brewfile.latex
+      - event: [manual, cron]
     commands:
       - set -eu
       - bash -o pipefail -c 'make latex_tooling 2>&1 | tee latex_tooling.log'
       - command -v texlab
 
+  # system-prereq invokes install_cli_tools in full, so validating both here
+  # avoids spinning up a second container to install the CLI Brewfile twice.
   - name: noadmin-system-prereq
     image: *noadmin_image
     depends_on: []
-    environment:
-      CI: "true"
-      NO_ADMIN: "true"
-      DEBIAN_FRONTEND: noninteractive
+    environment: *noadmin_env
+    when:
+      - event: [push, pull_request]
+        path:
+          include:
+            - prereq_packages.sh
+            - common_utils.sh
+            - makefile
+            - versions.conf
+            - .woodpecker/noadmin.yml
+            - brewfiles/Brewfile.cli_tools
+            - .blerc
+            - .shell_aliases
+            - .tmux.conf.local
+            - ghostty/**
+            - starship.toml
+      - event: [manual, cron]
     commands:
       - set -eu
       - bash -o pipefail -c 'make system-prereq 2>&1 | tee system_prereq.log'
       - command -v brew
+      - 'grep -q "NO_ADMIN=true: skipping CLI system-integration extras" system_prereq.log'
       - 'grep -q "NO_ADMIN=true: skipping ksshaskpass" system_prereq.log'
       - grep -q "Node.js v" system_prereq.log
       - grep -q "Shell syntax highlighting setup complete" system_prereq.log
+      - test -d "$HOME/.tmux"
       - command -v starship
       - test -d "$HOME/.nvm"
 
@@ -119,6 +138,19 @@ steps:
       DEBIAN_FRONTEND: noninteractive
       HOMEBREW_NO_AUTO_UPDATE: "1"
       NVIM_INSTALL_MODE: package
+    when:
+      - event: [push, pull_request]
+        path:
+          include:
+            - prereq_packages.sh
+            - common_utils.sh
+            - makefile
+            - versions.conf
+            - .woodpecker/noadmin.yml
+            - nvim/**
+            - ci/neovim-smoke.sh
+            - ci/nvim-wait-for-mason.lua
+      - event: [manual, cron]
     commands:
       - set -eu
       # Source builds need sudo-installed toolchains, so NO_ADMIN uses the

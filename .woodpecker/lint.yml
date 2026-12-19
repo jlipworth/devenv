@@ -13,6 +13,7 @@ when:
 steps:
   - name: shellcheck
     image: koalaman/shellcheck-alpine:stable
+    depends_on: []
     commands:
       - >-
         shellcheck --source-path=SCRIPTDIR -x
@@ -23,6 +24,7 @@ steps:
 
   - name: macos-runner-policy
     image: python:3.14-alpine
+    depends_on: []
     commands:
       - python3 ci/validate-macos-pipeline.py .woodpecker/macos.yml --default-branch master
 
@@ -30,6 +32,7 @@ steps:
   # every change instead of waiting for the heavy layer workflows.
   - name: specs
     image: jlipworth/gnu-files-ci:2026.10.06
+    depends_on: []
     environment:
       CI: "true"
     commands:
@@ -44,6 +47,7 @@ steps:
       - ./tests/ci/rust_install_spec.sh
       - ./tests/dotfiles_spec.sh
       - ./tests/ci/bootstrap_modes_spec.sh
+      - ./tests/ci/layer_optimizations_spec.sh
       - ./tests/ci/neovim_appimage_spec.sh
       - ./tests/ci/smoke_workspace_spec.sh
       - python3 tests/ci/notify_discord_spec.py

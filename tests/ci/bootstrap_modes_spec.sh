@@ -22,6 +22,8 @@ DISTRO=arch
 NODE_CMD=npm
 no_admin_mode() { [[ "$NO_ADMIN" == true ]]; }
 find_brew_bin() { return 1; }
+detect_linux_gcc_version() { echo 12; }
+get_nproc() { echo 2; }
 log() {
     printf '%s\n' "$1"
     # Stop Emacs after dependency selection, before the download/build phase.

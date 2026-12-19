@@ -52,21 +52,6 @@ fi
 log "Neovim target version: ${NEOVIM_VERSION} (source: ${NEOVIM_VERSION_SOURCE})"
 log "Neovim minimum version: ${NEOVIM_MIN_VERSION} (source: ${NEOVIM_MIN_VERSION_SOURCE})"
 
-detect_linux_gcc_version() {
-    local gcc_version
-    if command -v gcc &> /dev/null; then
-        gcc_version=$(gcc -dumpversion | cut -d. -f1)
-    else
-        for v in 14 13 12 11; do
-            if command -v "gcc-$v" &> /dev/null; then
-                gcc_version=$v
-                break
-            fi
-        done
-    fi
-    echo "${gcc_version:-11}"
-}
-
 set_brew_toolchain_env() {
     local brew_prefix
     brew_prefix="$(brew --prefix)"
@@ -166,7 +151,9 @@ configure_neovim_build() {
     generator="$(cmake_generator)"
 
     mkdir -p ".deps" build
-    cmake -S cmake.deps -B .deps -G "$generator"
+    if [[ ! -f ".deps/CMakeCache.txt" ]]; then
+        cmake -S cmake.deps -B .deps -G "$generator"
+    fi
     cmake \
         -S . \
         -B build \
@@ -215,12 +202,12 @@ ensure_build_dependencies() {
         fi
 
         log "Homebrew not found, falling back to apt (requires sudo)…" "WARNING"
-        local apt_cmd="sudo apt"
+        local apt_cmd="sudo apt-get"
         if [[ "$CI" == "true" ]] || [[ $(id -u) -eq 0 ]]; then
-            apt_cmd="apt"
+            apt_cmd="apt-get"
         fi
-        $apt_cmd update
-        $apt_cmd install -y \
+        $apt_cmd update -qq
+        $apt_cmd install -y --no-install-recommends \
             build-essential cmake ninja-build curl git gettext ccache pkg-config
 
         local gcc_version
@@ -291,11 +278,7 @@ run_nvim_make() {
     )
 
     if ! command -v ninja &> /dev/null; then
-        if [[ "$OS" == "Darwin" ]]; then
-            nproc=$(sysctl -n hw.ncpu)
-        else
-            nproc=$(nproc)
-        fi
+        nproc=$(get_nproc)
         make_cmd+=("-j${nproc}")
     fi
 
@@ -326,20 +309,12 @@ run_nvim_make_with_retry() {
 }
 
 build_configured_neovim() {
-    local nproc
-
     if command -v ninja &> /dev/null; then
         cmake --build build
         return 0
     fi
 
-    if [[ "$OS" == "Darwin" ]]; then
-        nproc=$(sysctl -n hw.ncpu)
-    else
-        nproc=$(nproc)
-    fi
-
-    cmake --build build --parallel "$nproc"
+    cmake --build build --parallel "$(get_nproc)"
 }
 
 installed_prefix_version() {

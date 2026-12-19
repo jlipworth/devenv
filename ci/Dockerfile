@@ -51,7 +51,8 @@ USER linuxbrew
 RUN NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
 
 # Install Go via brew (need Go 1.21+ for sqls and other modern Go tools)
-RUN /home/linuxbrew/.linuxbrew/bin/brew install go
+RUN /home/linuxbrew/.linuxbrew/bin/brew install go \
+    && /home/linuxbrew/.linuxbrew/bin/brew cleanup --prune=all
 
 # Switch back to root for remaining setup
 USER root

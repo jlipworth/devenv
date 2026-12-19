@@ -1,10 +1,12 @@
 # .woodpecker/layers.yml
 # Language/editor layer tests - run in parallel
-# All use the pre-built CI image with dependencies already installed
+# All use the pre-built CI image with dependencies already installed.
+# Fast compatible layers are grouped to reduce container churn on the runner,
+# and per-step path filters run only the affected layers on targeted PRs.
 
 # Branch pushes are covered by their pull request. Changes that cannot affect
-# the installers (docs, Windows and macOS-only files, other workflows) skip
-# this workflow; the weekly cron runs it regardless.
+# the layer installers skip this workflow; manual runs and the weekly cron run
+# every layer regardless of paths.
 when:
   - event: push
     branch: master
@@ -18,15 +20,30 @@ when:
         - alacritty.windows.toml
         - renovate.json
         - .pre-commit-config.yaml
+        - .shellcheckrc
+        - .spacemacs
+        - jal-functions.el
+        - build_emacs30.sh
+        - build_neovim.sh
+        - brewfiles/Brewfile.emacs-30
+        - brewfiles/Brewfile.neovim-build
         - .woodpecker/build.yml
         - .woodpecker/lint.yml
         - .woodpecker/macos.yml
         - .woodpecker/notify.yml
         - .woodpecker/renovate.yml
         - .woodpecker/noadmin.yml
+        - ci/Dockerfile*
+        - ci/build-image.sh
         - ci/macos-*
+        - ci/notify-discord.py
+        - ci/renovate-plugin/**
         - ci/spacemacs-smoke.sh
         - ci/validate-macos-pipeline.py
+        - bin/emacs-macos-wrapper
+        - bin/install-windows-terminal-tooling-from-wsl.sh
+        - bin/setup-claugpt
+        - notifications/**
         - tests/**
   - event: pull_request
     path: *paths
@@ -36,221 +53,307 @@ when:
 
 variables:
   - &ci_image "jlipworth/gnu-files-ci:2026.10.06"
+  - &layer_env
+    CI: "true"
+    DEBIAN_FRONTEND: noninteractive
+  - &shared_when
+    - event: [push, pull_request]
+      path:
+        include: &shared_paths
+          - prereq_packages.sh
+          - common_utils.sh
+          - makefile
+          - versions.conf
+          - .woodpecker/layers.yml
+    - event: [manual, cron]
 
 steps:
-  - name: layer-editor
+  - name: layers-editor-core
     image: *ci_image
     depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
+    environment: *layer_env
+    when:
+      - event: [push, pull_request]
+        path:
+          include:
+            - prereq_packages.sh
+            - common_utils.sh
+            - makefile
+            - versions.conf
+            - .woodpecker/layers.yml
+            - bundled_fonts.py
+            - good_fonts/**
+            - .vimrc
+            - snippets/**
+            - install_all_the_icons_fonts.el
+      - event: [manual, cron]
     commands:
       - make editor
+      - make completion
 
-  - name: layer-shell
+  - name: layers-npm-fast
     image: *ci_image
     depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
-    commands:
-      - make shell-layer
-
-  - name: layer-git
-    image: *ci_image
-    depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
-    commands:
-      - make git-layer
-
-  - name: layer-yaml
-    image: *ci_image
-    depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
+    environment: *layer_env
+    when:
+      - event: [push, pull_request]
+        path:
+          include:
+            - prereq_packages.sh
+            - common_utils.sh
+            - makefile
+            - versions.conf
+            - .woodpecker/layers.yml
+            - brewfiles/Brewfile.docker
+      - event: [manual, cron]
     commands:
       - make yaml
+      - make vimscript
+      - make shell-layer
+      - make docker
 
-  - name: layer-completion
+  - name: layers-brew-fast
     image: *ci_image
     depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
+    environment: *layer_env
+    when:
+      - event: [push, pull_request]
+        path:
+          include:
+            - prereq_packages.sh
+            - common_utils.sh
+            - makefile
+            - versions.conf
+            - .woodpecker/layers.yml
+            - brewfiles/Brewfile.git
+            - brewfiles/Brewfile.elisp
+            - brewfiles/Brewfile.sql
+      - event: [manual, cron]
     commands:
-      - make completion
+      - make git-layer
+      - make elisp
+      - make sql
+
+  - name: layers-python
+    image: *ci_image
+    depends_on: []
+    environment: *layer_env
+    when:
+      - event: [push, pull_request]
+        path:
+          include:
+            - prereq_packages.sh
+            - common_utils.sh
+            - makefile
+            - versions.conf
+            - .woodpecker/layers.yml
+            - requirements.txt
+      - event: [manual, cron]
+    commands:
+      - make python
+      - make python-env
 
   - name: layer-markdown
     image: *ci_image
     depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
+    environment: *layer_env
+    when: *shared_when
     commands:
       - make markdown
-
-  - name: layer-vimscript
-    image: *ci_image
-    depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
-    commands:
-      - make vimscript
-
-  - name: layer-elisp
-    image: *ci_image
-    depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
-    commands:
-      - make elisp
 
   - name: layer-latex
     image: *ci_image
     depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
+    environment: *layer_env
+    when:
+      - event: [push, pull_request]
+        path:
+          include:
+            - prereq_packages.sh
+            - common_utils.sh
+            - makefile
+            - versions.conf
+            - .woodpecker/layers.yml
+            - brewfiles/Brewfile.latex
+      - event: [manual, cron]
     commands:
       - make latex
-
-  - name: layer-python
-    image: *ci_image
-    depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
-    commands:
-      - make python
-
-  - name: layer-python-env
-    image: *ci_image
-    depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
-    commands:
-      - make python-env
 
   - name: layer-r
     image: *ci_image
     depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
+    environment: *layer_env
+    when: *shared_when
     commands:
       - make r
 
   - name: layer-c_cpp
     image: *ci_image
     depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
+    environment: *layer_env
+    when:
+      - event: [push, pull_request]
+        path:
+          include:
+            - prereq_packages.sh
+            - common_utils.sh
+            - makefile
+            - versions.conf
+            - .woodpecker/layers.yml
+            - brewfiles/Brewfile.c_cpp
+      - event: [manual, cron]
     commands:
       - make c_cpp
-
-  - name: layer-sql
-    image: *ci_image
-    depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
-    commands:
-      - make sql
 
   - name: layer-js
     image: *ci_image
     depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
+    environment: *layer_env
+    when:
+      - event: [push, pull_request]
+        path:
+          include:
+            - prereq_packages.sh
+            - common_utils.sh
+            - makefile
+            - versions.conf
+            - .woodpecker/layers.yml
+            - brewfiles/Brewfile.javascript
+      - event: [manual, cron]
     commands:
       - make js
-
-  - name: layer-html_css
-    image: *ci_image
-    depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
-    commands:
       - make html_css
-
-  - name: layer-docker
-    image: *ci_image
-    depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
-    commands:
-      - make docker
 
   - name: layer-kubernetes
     image: *ci_image
     depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
+    environment: *layer_env
+    when:
+      - event: [push, pull_request]
+        path:
+          include:
+            - prereq_packages.sh
+            - common_utils.sh
+            - makefile
+            - versions.conf
+            - .woodpecker/layers.yml
+            - brewfiles/Brewfile.kubernetes
+      - event: [manual, cron]
     commands:
       - make kubernetes
 
   - name: layer-ocaml
     image: *ci_image
     depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
+    environment: *layer_env
+    when:
+      - event: [push, pull_request]
+        path:
+          include:
+            - prereq_packages.sh
+            - common_utils.sh
+            - makefile
+            - versions.conf
+            - .woodpecker/layers.yml
+            - brewfiles/Brewfile.ocaml
+            - install_ocaml_toolchain.sh
+      - event: [manual, cron]
     commands:
       - make ocaml
 
   - name: layer-terraform
     image: *ci_image
     depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
+    environment: *layer_env
+    when:
+      - event: [push, pull_request]
+        path:
+          include:
+            - prereq_packages.sh
+            - common_utils.sh
+            - makefile
+            - versions.conf
+            - .woodpecker/layers.yml
+            - brewfiles/Brewfile.terraform
+      - event: [manual, cron]
     commands:
       - make terraform
 
   - name: layer-rust
     image: *ci_image
     depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
+    environment: *layer_env
+    when: *shared_when
     commands:
       - make rust
 
   - name: layer-swift
     image: *ci_image
     depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
+    environment: *layer_env
+    when:
+      - event: [push, pull_request]
+        path:
+          include:
+            - prereq_packages.sh
+            - common_utils.sh
+            - makefile
+            - versions.conf
+            - .woodpecker/layers.yml
+            - brewfiles/Brewfile.swift
+      - event: [manual, cron]
     commands:
       - make swift
 
   - name: layer-ai-tools
     image: *ci_image
     depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
+    environment: *layer_env
+    when:
+      - event: [push, pull_request]
+        path:
+          include:
+            - prereq_packages.sh
+            - common_utils.sh
+            - makefile
+            - versions.conf
+            - .woodpecker/layers.yml
+            - brewfiles/Brewfile.ai_tools
+            - .claude_global.md
+            - .claude_settings.json
+            - .claude_statusline.sh
+            - .codex_config.toml
+            - .codex_instructions.md
+            - .opencode.json
+            - bin/claude-settings-defaults
+            - bin/codex-config-merge
+            - bin/codex_toml.py
+            - bin/tmux-*
+            - bin/use-native-ai-notifications
+      - event: [manual, cron]
     commands:
       - make ai-tools
 
   - name: layer-cli_tools
     image: *ci_image
     depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
+    environment: *layer_env
+    when:
+      - event: [push, pull_request]
+        path:
+          include:
+            - prereq_packages.sh
+            - common_utils.sh
+            - makefile
+            - versions.conf
+            - .woodpecker/layers.yml
+            - brewfiles/Brewfile.cli_tools
+            - .blerc
+            - .shell_aliases
+            - .tmux.conf.local
+            - ghostty/**
+            - starship.toml
+      - event: [manual, cron]
     commands:
       - make cli_tools
 
@@ -261,5 +364,18 @@ steps:
       CI: "true"
       DEBIAN_FRONTEND: noninteractive
       HOMEBREW_NO_AUTO_UPDATE: "1"
+    when:
+      - event: [push, pull_request]
+        path:
+          include:
+            - prereq_packages.sh
+            - common_utils.sh
+            - makefile
+            - versions.conf
+            - .woodpecker/layers.yml
+            - nvim/**
+            - ci/neovim-smoke.sh
+            - ci/nvim-wait-for-mason.lua
+      - event: [manual, cron]
     commands:
       - NVIM_INSTALL_MODE=package ./ci/neovim-smoke.sh

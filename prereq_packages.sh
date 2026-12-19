@@ -162,7 +162,7 @@ ensure_uv_installed() {
     fi
 
     log "Installing uv..."
-    if is_installed "brew"; then
+    if is_installed "brew" && [[ "${MACOS_CI:-false}" != "true" ]]; then
         brew install uv || log "Brew install for uv failed, falling back to official installer." "WARNING"
     fi
 
@@ -196,10 +196,16 @@ install_nodejs() {
     unset npm_config_prefix
     unset NPM_CONFIG_PREFIX
 
+    _restore_npm_prefix() {
+        [[ -n "${saved_npm_config_prefix}" ]] && export npm_config_prefix="$saved_npm_config_prefix"
+        [[ -n "${saved_NPM_CONFIG_PREFIX}" ]] && export NPM_CONFIG_PREFIX="$saved_NPM_CONFIG_PREFIX"
+    }
+
     # Install nvm if not present
     if [[ ! -d "$NVM_DIR" ]]; then
         log "Installing nvm..."
         curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash || {
+            _restore_npm_prefix
             log "Failed to install nvm." "ERROR"
             return 1
         }
@@ -212,8 +218,7 @@ install_nodejs() {
     [[ -s "$NVM_DIR/nvm.sh" ]] && source "$NVM_DIR/nvm.sh"
 
     if ! command -v nvm &> /dev/null; then
-        [[ -n "${saved_npm_config_prefix}" ]] && export npm_config_prefix="$saved_npm_config_prefix"
-        [[ -n "${saved_NPM_CONFIG_PREFIX}" ]] && export NPM_CONFIG_PREFIX="$saved_NPM_CONFIG_PREFIX"
+        _restore_npm_prefix
         log "nvm command not available after installation." "ERROR"
         return 1
     fi
@@ -221,8 +226,7 @@ install_nodejs() {
     # Install specified Node version
     log "Installing Node.js v${node_version}..."
     nvm install "$node_version" || {
-        [[ -n "${saved_npm_config_prefix}" ]] && export npm_config_prefix="$saved_npm_config_prefix"
-        [[ -n "${saved_NPM_CONFIG_PREFIX}" ]] && export NPM_CONFIG_PREFIX="$saved_NPM_CONFIG_PREFIX"
+        _restore_npm_prefix
         log "Failed to install Node.js v${node_version}." "ERROR"
         return 1
     }
@@ -231,8 +235,7 @@ install_nodejs() {
     nvm alias default "$node_version"
     nvm use default
 
-    [[ -n "${saved_npm_config_prefix}" ]] && export npm_config_prefix="$saved_npm_config_prefix"
-    [[ -n "${saved_NPM_CONFIG_PREFIX}" ]] && export NPM_CONFIG_PREFIX="$saved_NPM_CONFIG_PREFIX"
+    _restore_npm_prefix
 
     # Verify installation
     log "Node.js $(node --version) installed successfully." "SUCCESS"
@@ -242,8 +245,10 @@ install_nodejs() {
     # servers and tools are available in future shells, not just this process.
     add_to_path "${HOME}/.npm-global/bin" "npm global binaries"
 
-    # Update npm to latest
-    npm install -g npm@latest || log "Failed to update npm." "WARNING"
+    # Update npm to latest outside CI (fresh nvm installs already bundle recent npm).
+    if [[ "${CI:-false}" != "true" ]]; then
+        npm install -g npm@latest || log "Failed to update npm." "WARNING"
+    fi
 }
 
 install_git_credential() {
@@ -605,14 +610,8 @@ TEXPROFILE
 }
 
 install_latex_tooling() {
-    if [[ "$OS" == "Darwin" ]]; then
-        # Use Brewfile for texlab, poppler, aspell
-        if is_installed "brew"; then
-            log "Installing LaTeX tools via Homebrew..."
-            brew bundle --file="$GNU_DIR/brewfiles/Brewfile.latex" || log "Error with Brewfile.latex" "WARNING"
-        fi
-    elif is_installed "brew"; then
-        log "Installing LaTeX tools via Homebrew/Linuxbrew..."
+    if is_installed "brew"; then
+        log "Installing LaTeX tools via Homebrew..."
         brew bundle --file="$GNU_DIR/brewfiles/Brewfile.latex" || log "Error with Brewfile.latex" "WARNING"
     elif [[ "$DISTRO" == "arch" ]]; then
         # Arch: texlab is in official repos
@@ -629,7 +628,7 @@ install_latex_tooling() {
         # Install texlab from pre-built binary (not available in apt)
         if ! is_installed "texlab"; then
             log "Installing texlab from GitHub releases..."
-            local texlab_arch
+            local texlab_arch texlab_version texlab_url tmp_dir
             case "$(uname -m)" in
                 x86_64 | amd64) texlab_arch="x86_64" ;;
                 aarch64 | arm64) texlab_arch="aarch64" ;;
@@ -638,32 +637,30 @@ install_latex_tooling() {
                     return 1
                     ;;
             esac
-            local texlab_os
-            if [[ "$OS" == "Darwin" ]]; then
-                texlab_os="macos"
-            else
-                texlab_os="linux"
+
+            texlab_version="$(github_latest_release_version latex-lsp/texlab)"
+            if [[ -z "$texlab_version" ]]; then
+                log "Failed to determine latest texlab release version." "ERROR"
+                return 1
             fi
+            texlab_url="https://github.com/latex-lsp/texlab/releases/download/v${texlab_version}/texlab-${texlab_arch}-linux.tar.gz"
 
-            TEXLAB_VERSION=$(curl -s https://api.github.com/repos/latex-lsp/texlab/releases/latest | grep '"tag_name"' | sed -E 's/.*"v([^"]+)".*/\1/')
-            TEXLAB_URL="https://github.com/latex-lsp/texlab/releases/download/v${TEXLAB_VERSION}/texlab-${texlab_arch}-${texlab_os}.tar.gz"
-
-            curl -L "$TEXLAB_URL" -o /tmp/texlab.tar.gz || {
-                log "Failed to download texlab." "ERROR"
+            tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/texlab.XXXXXX")"
+            if ! curl -fsSL "$texlab_url" -o "$tmp_dir/texlab.tar.gz" ||
+                ! tar -xzf "$tmp_dir/texlab.tar.gz" -C "$tmp_dir"; then
+                rm -rf "$tmp_dir"
+                log "Failed to download or extract texlab." "ERROR"
                 return 1
-            }
-            tar -xzf /tmp/texlab.tar.gz -C /tmp || {
-                log "Failed to extract texlab." "ERROR"
-                return 1
-            }
+            fi
             mkdir -p "$HOME/.local/bin"
-            mv /tmp/texlab "$HOME/.local/bin/" || {
-                log "Failed to move texlab to ~/.local/bin." "ERROR"
+            if ! mv "$tmp_dir/texlab" "$HOME/.local/bin/texlab"; then
+                rm -rf "$tmp_dir"
+                log "Failed to install texlab to ~/.local/bin." "ERROR"
                 return 1
-            }
+            fi
             chmod +x "$HOME/.local/bin/texlab"
-            rm /tmp/texlab.tar.gz
-            log "texlab installed to ~/.local/bin successfully." "SUCCESS"
+            rm -rf "$tmp_dir"
+            log "texlab v${texlab_version} installed to ~/.local/bin successfully." "SUCCESS"
         else
             log "texlab is already installed."
         fi
@@ -695,99 +692,56 @@ install_latex_tools() {
 
 install_python_prereqs() {
     log "Installing Python tools..."
-    if [[ "$OS" == "Linux" ]] && no_admin_mode; then
-        ensure_uv_installed || return 1
-        uv python install 3.12 || log "uv could not preinstall Python 3.12; continuing with automatic Python downloads." "WARNING"
 
-        local requirements_file="$GNU_DIR/requirements.txt"
-        if [[ -f "$requirements_file" ]]; then
-            log "Installing Python tools from requirements.txt via uv..."
-            while IFS= read -r package || [ -n "$package" ]; do
-                [[ -z "$package" || "$package" =~ ^# ]] && continue
-                local pkg_name
-                pkg_name=$(echo "$package" | sed 's/\[.*\]//g' | sed 's/[><=!].*//g' | xargs)
-                log "Installing $pkg_name via uv..."
-                uv tool install --force "$package" || log "Error installing $pkg_name via uv." "WARNING"
-            done < "$requirements_file"
-        else
-            log "requirements.txt not found. Using fallback Python tool list with uv..." "WARNING"
-            local python_packages=("pyright" "debugpy" "autoflake" "flake8" "isort" "jupytext")
-            local pkg
-            for pkg in "${python_packages[@]}"; do
-                log "Installing $pkg via uv..."
-                uv tool install --force "$pkg" || log "Error installing $pkg via uv." "WARNING"
-            done
+    # Prefer uv for isolated Python CLI tools (10-30x faster than pipx and works
+    # identically on macOS, Linux, and NO_ADMIN machines). Fall back to pipx only
+    # if uv cannot be bootstrapped.
+    if ensure_uv_installed; then
+        if [[ "$OS" == "Linux" ]] && no_admin_mode && ! command -v python3 > /dev/null 2>&1; then
+            uv python install 3.12 || log "uv could not preinstall Python 3.12; continuing with automatic Python downloads." "WARNING"
         fi
+
+        install_python_requirements_tools "uv"
         add_to_path "$HOME/.local/bin" "Python/uv tools"
-        log "Python tools installed in user space via uv." "SUCCESS"
-        return 0
-    fi
-
-    if [[ "$OS" == "Darwin" ]]; then
-        # macOS: pip comes with python3, ipython is handled by install_python_env
-        install_packages "python3" "pipx"
-    elif [[ "$DISTRO" == "arch" ]]; then
-        # Arch: python-pip is the package name
-        install_packages "python" "python-pip" "python-pipx"
-    else
-        # Debian/Ubuntu: needs python3-pip separately
-        install_packages "python3" "python3-pip" "pipx"
-    fi
-
-    local requirements_file="$GNU_DIR/requirements.txt"
-
-    if [[ -f "$requirements_file" ]]; then
-        log "Installing Python packages from requirements.txt..."
-
-        while IFS= read -r package || [ -n "$package" ]; do
-            # Skip empty lines and comments
-            [[ -z "$package" || "$package" =~ ^# ]] && continue
-
-            # Extract package name (before [extras] or version specifiers)
-            pkg_name=$(echo "$package" | sed 's/\[.*\]//g' | sed 's/[><=!].*//g' | xargs)
-
-            log "Installing $pkg_name..."
-            $PIP_CMD "$package" || log "Error installing $pkg_name." "WARNING"
-        done < "$requirements_file"
-
-        log "Python packages installed successfully." "SUCCESS"
-    else
-        log "requirements.txt not found. Using fallback installation..." "WARNING"
-        # Fallback to hardcoded installation
-        python_packages=("pyright" "debugpy" "autoflake" "flake8" "isort" "jupytext")
-        for pkg in "${python_packages[@]}"; do
-            log "Installing $pkg via pip..."
-            $PIP_CMD "$pkg" || log "Error installing Python package $pkg." "WARNING"
-        done
-    fi
-
-    # Add Python bin directory to PATH
-    PYTHON_BIN_DIR="$(python3 -m site --user-base)/bin"
-    add_to_path "$PYTHON_BIN_DIR" "Python binaries (pipx)"
-
-    # Jupyter CLI tooling via uv (matches setup-dev-tools.ps1 behavior on Windows).
-    if command -v uv > /dev/null 2>&1; then
-        for tool in jupytext ipython; do
-            if ! command -v "$tool" > /dev/null 2>&1; then
-                log "Installing ${tool} via uv tool install..." "INFO"
-                uv tool install "${tool}"
-            fi
-        done
 
         # ipykernel is a library without its own executable, so it cannot be
         # installed as a standalone uv tool. Inject it into the IPython tool
         # environment and register that interpreter as a user kernel.
+        local uv_tool_root ipython_python
         uv_tool_root="$(uv tool dir)"
         ipython_python="${uv_tool_root}/ipython/bin/python3"
         if [[ ! -x "$ipython_python" ]] || ! "$ipython_python" -c 'import ipykernel' > /dev/null 2>&1; then
             log "Adding ipykernel to the uv-managed IPython environment..." "INFO"
-            uv tool install --force ipython --with ipykernel
+            uv tool install --force ipython --with ipykernel || log "Failed to install ipython with ipykernel." "WARNING"
         fi
-        ipython_python="$(uv tool dir)/ipython/bin/python3"
-        "$ipython_python" -m ipykernel install --user --name uv-ipython --display-name "Python (uv IPython)"
-    else
-        log "WARNING: uv not found; skipping Jupyter CLI install. Run bootstrap.sh first." "WARNING"
+        if [[ -x "$ipython_python" ]]; then
+            "$ipython_python" -m ipykernel install --user --name uv-ipython --display-name "Python (uv IPython)" ||
+                log "Failed to register uv-ipython Jupyter kernel." "WARNING"
+        fi
+
+        log "Python tools installed successfully via uv." "SUCCESS"
+        return 0
     fi
+
+    if [[ "$OS" == "Linux" ]] && no_admin_mode; then
+        log "NO_ADMIN=true and uv could not be installed; skipping Python tools." "ERROR"
+        return 1
+    fi
+
+    if [[ "$OS" == "Darwin" ]]; then
+        install_packages "python3" "pipx"
+    elif [[ "$DISTRO" == "arch" ]]; then
+        install_packages "python" "python-pip" "python-pipx"
+    else
+        install_packages "python3" "python3-pip" "pipx"
+    fi
+
+    install_python_requirements_tools "pipx"
+
+    local python_bin_dir
+    python_bin_dir="$(python3 -m site --user-base)/bin"
+    add_to_path "$python_bin_dir" "Python binaries (pipx)"
+    log "Python packages installed successfully via pipx." "SUCCESS"
 }
 
 # Linuxbrew R is built with Homebrew GCC, but its Makeconf names plain gcc/g++,
@@ -818,10 +772,14 @@ configure_r_brew_compiler() {
 install_r_support() {
     log "Installing R tools for ESS..."
     local r_available=false
+    local using_linuxbrew=false
 
     if [[ "$OS" == "Linux" ]] && is_installed "brew"; then
+        using_linuxbrew=true
         log "Installing R via Homebrew/Linuxbrew..."
-        brew install r || log "Error installing R via Homebrew." "WARNING"
+        # languageserver's deps fs and xml2 link libuv and libxml2. Install R and
+        # both native deps in a single Homebrew call.
+        brew install r libuv libxml2 || log "Error installing R/libuv/libxml2 via Homebrew." "WARNING"
     elif [[ "$OS" == "Linux" ]] && no_admin_mode; then
         log "NO_ADMIN=true and Homebrew is not available: skipping system R installation." "WARNING"
         log "Install Linuxbrew R first, then rerun this target to configure languageserver in your user library." "WARNING"
@@ -837,24 +795,47 @@ install_r_support() {
 
     if is_installed "Rscript"; then
         log "Ensuring the R languageserver package is installed..."
-        # Create user library directory if it doesn't exist
-        Rscript -e 'dir.create(Sys.getenv("R_LIBS_USER"), showWarnings = FALSE, recursive = TRUE)'
-        if [[ "$OS" == "Linux" ]] && is_installed "brew"; then
+        if [[ "$using_linuxbrew" == "true" ]]; then
             configure_r_brew_compiler
-            # languageserver's deps fs and xml2 link libuv and libxml2. Homebrew's
-            # linker does not search the system library dirs, so take both from
-            # Homebrew and let pkg-config report Homebrew's paths.
-            brew install libuv libxml2 || log "Error installing libuv/libxml2 via Homebrew." "WARNING"
             local brew_prefix
             brew_prefix="$(brew --prefix)"
             export PKG_CONFIG_PATH="$(brew --prefix libxml2)/lib/pkgconfig:$brew_prefix/lib/pkgconfig:$brew_prefix/share/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
         fi
-        # Install to user library to avoid permission issues
-        Rscript -e 'if (!requireNamespace("languageserver", quietly = TRUE)) install.packages("languageserver", repos = "https://cloud.r-project.org", lib = Sys.getenv("R_LIBS_USER"))' ||
-            log "Failed to install languageserver package for R." "WARNING"
-        # install.packages() only warns when a package fails to compile, so
-        # check that languageserver actually loads.
-        if Rscript -e 'quit(status = if (requireNamespace("languageserver", quietly = TRUE)) 0 else 1)'; then
+
+        # Parallelize R package compilation across independent packages (Ncpus)
+        # and within large C/C++ packages like stringi/fs/xml2 (MAKEFLAGS).
+        local ncpus r_ncpus make_jobs
+        ncpus="$(get_nproc)"
+        r_ncpus="$ncpus"
+        make_jobs=1
+        if ((ncpus >= 4)); then
+            r_ncpus=$((ncpus / 2))
+            ((r_ncpus > 4)) && r_ncpus=4
+            make_jobs=$((ncpus / r_ncpus))
+            ((make_jobs > 4)) && make_jobs=4
+        fi
+
+        # On Debian/Ubuntu with distro R (non-Linuxbrew), try Posit Public Package
+        # Manager prebuilt binaries first, falling back to CRAN source.
+        local r_repos='c("https://cloud.r-project.org")'
+        if [[ "$DISTRO" == "debian" && "$using_linuxbrew" != "true" && -r /etc/os-release ]]; then
+            local codename
+            codename="$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release | tr -d '"' | head -n 1)"
+            if [[ -n "$codename" ]]; then
+                r_repos="c(\"https://packagemanager.posit.co/cran/__linux__/${codename}/latest\", \"https://cloud.r-project.org\")"
+            fi
+        fi
+
+        # Create user library, install languageserver in parallel if missing, and
+        # verify it actually loads (install.packages() only warns on build errors).
+        if MAKEFLAGS="${MAKEFLAGS:-"-j${make_jobs}"}" Rscript -e "
+            lib <- Sys.getenv('R_LIBS_USER')
+            dir.create(lib, showWarnings = FALSE, recursive = TRUE)
+            if (!requireNamespace('languageserver', quietly = TRUE)) {
+                install.packages('languageserver', repos = ${r_repos}, lib = lib, Ncpus = ${r_ncpus}L)
+            }
+            quit(status = if (requireNamespace('languageserver', quietly = TRUE)) 0L else 1L)
+        "; then
             r_available=true
         else
             log "R is installed, but the languageserver package failed to install (see the compiler output above)." "ERROR"
@@ -940,7 +921,7 @@ install_js_tools() {
         log "Homebrew not found. Please install Homebrew first." "WARNING"
     fi
 
-    # JavaScript language servers and tools (always install latest)
+    # JavaScript language servers and tools (batched into one npm call)
     local js_packages=(
         "import-js"
         "typescript"
@@ -950,10 +931,8 @@ install_js_tools() {
         "vscode-langservers-extracted"
     )
 
-    for pkg in "${js_packages[@]}"; do
-        log "Installing $pkg via npm..."
-        $NODE_CMD install -g "$pkg" || log "Error installing $pkg." "WARNING"
-    done
+    log "Installing JavaScript npm packages: ${js_packages[*]}..."
+    npm_install_global "${js_packages[@]}"
 
     # JS DAP setup (vscode-js-debug)
     log "Setting up JavaScript DAP (vscode-js-debug)..."
@@ -996,13 +975,13 @@ install_kubernetes_support() {
 
 install_ocaml_support() {
     log "Installing OCaml and opam..."
-    # Ensure base tools are present
+    # Ensure opam is present (install_ocaml_toolchain.sh builds the pinned compiler switch)
     if is_installed "brew"; then
-        log "Installing OCaml tools via Homebrew..."
+        log "Installing opam via Homebrew..."
         brew bundle --file="$GNU_DIR/brewfiles/Brewfile.ocaml" || log "Error with Brewfile.ocaml" "WARNING"
     else
         # Fallback for systems without brew
-        install_packages "ocaml" "opam"
+        install_packages "opam"
     fi
 
     "$GNU_DIR/install_ocaml_toolchain.sh" || return 1
@@ -1023,11 +1002,9 @@ install_terraform_support() {
         install_aur_packages "terraform-ls"
 
         # Cloud provider CLIs via Brewfile (Linuxbrew)
-        if is_installed "brew"; then
-            if [[ -f "$GNU_DIR/brewfiles/Brewfile.terraform" ]]; then
-                log "Installing cloud provider CLIs via Linuxbrew..."
-                brew bundle --file="$GNU_DIR/brewfiles/Brewfile.terraform" || log "Error with Brewfile.terraform" "WARNING"
-            fi
+        if is_installed "brew" && [[ -f "$GNU_DIR/brewfiles/Brewfile.terraform" ]]; then
+            log "Installing cloud provider CLIs via Linuxbrew..."
+            brew bundle --file="$GNU_DIR/brewfiles/Brewfile.terraform" || log "Error with Brewfile.terraform" "WARNING"
         fi
 
     elif [[ $OS == "Linux" ]]; then
@@ -1035,11 +1012,15 @@ install_terraform_support() {
         if is_installed "brew"; then
             log "Installing Terraform tools via Linuxbrew (no sudo required)..."
             brew tap hashicorp/tap || log "Error adding hashicorp/tap." "WARNING"
-            brew install hashicorp/tap/terraform || log "Error installing terraform." "WARNING"
-            brew install hashicorp/tap/terraform-ls || log "Error installing terraform-ls." "WARNING"
-
-            # ansible and jq via brew
-            brew install ansible jq || log "Error installing ansible/jq." "WARNING"
+            if brew help trust &> /dev/null; then
+                log "Trusting the reviewed HashiCorp Terraform formula..."
+                brew trust --formula hashicorp/tap/terraform || {
+                    log "Error trusting hashicorp/tap/terraform." "ERROR"
+                    return 1
+                }
+            fi
+            brew install hashicorp/tap/terraform hashicorp/tap/terraform-ls ansible jq ||
+                log "Error installing terraform/terraform-ls/ansible/jq via Linuxbrew." "WARNING"
 
             # Cloud provider CLIs via Brewfile
             if [[ -f "$GNU_DIR/brewfiles/Brewfile.terraform" ]]; then
@@ -1064,7 +1045,8 @@ install_terraform_support() {
                     sudo tee /etc/apt/sources.list.d/hashicorp.list > /dev/null
             fi
 
-            sudo apt update -qq
+            sudo apt-get update -qq
+            _PACKAGES_UPDATED=true
             install_packages "terraform" "terraform-ls" "ansible" "jq"
         fi
 
@@ -1093,6 +1075,45 @@ install_terraform_support() {
     fi
 }
 
+install_cargo_outdated_release() {
+    local dest_dir="$1"
+    local target_arch target_triple version url tmp_dir
+
+    case "$(uname -m)" in
+        x86_64 | amd64) target_arch="x86_64" ;;
+        aarch64 | arm64) target_arch="aarch64" ;;
+        *) return 1 ;;
+    esac
+
+    if [[ "$OS" == "Darwin" ]]; then
+        target_triple="${target_arch}-apple-darwin"
+    else
+        target_triple="${target_arch}-unknown-linux-musl"
+    fi
+
+    version="$(github_latest_release_version kbknapp/cargo-outdated)"
+    [[ -n "$version" ]] || return 1
+
+    url="https://github.com/kbknapp/cargo-outdated/releases/download/v${version}/cargo-outdated-${version}-${target_triple}.tar.gz"
+    tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/cargo-outdated.XXXXXX")"
+    if ! curl -fsSL --retry 2 --retry-delay 3 "$url" -o "$tmp_dir/cargo-outdated.tar.gz" ||
+        ! tar -xzf "$tmp_dir/cargo-outdated.tar.gz" -C "$tmp_dir" cargo-outdated; then
+        rm -rf "$tmp_dir"
+        return 1
+    fi
+
+    mkdir -p "$dest_dir"
+    mv "$tmp_dir/cargo-outdated" "$dest_dir/cargo-outdated"
+    chmod +x "$dest_dir/cargo-outdated"
+    rm -rf "$tmp_dir"
+
+    if ! "$dest_dir/cargo-outdated" --version > /dev/null 2>&1; then
+        rm -f "$dest_dir/cargo-outdated"
+        return 1
+    fi
+    log "cargo-outdated v${version} installed from prebuilt release." "SUCCESS"
+}
+
 install_rust_support() {
     log "Installing Rust development tools..."
 
@@ -1108,7 +1129,7 @@ install_rust_support() {
         rustup_init="$(mktemp "${TMPDIR:-/tmp}/rustup-init.XXXXXX")"
         if ! curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 5 \
             -o "$rustup_init" https://sh.rustup.rs ||
-            ! sh "$rustup_init" -y --default-toolchain stable; then
+            ! sh "$rustup_init" -y --default-toolchain stable --component rust-analyzer,rustfmt,clippy; then
             rm -f "$rustup_init"
             log "rustup installation failed." "ERROR"
             return 1
@@ -1127,24 +1148,13 @@ install_rust_support() {
     # Ensure cargo is in PATH for current session
     export PATH="$CARGO_BIN_DIR:$PATH"
 
-    # Install stable Rust toolchain
+    # Install stable Rust toolchain and essential components in one component call
     if is_installed "rustup"; then
-        log "Installing Rust stable toolchain..."
+        log "Ensuring Rust stable toolchain and components..."
         rustup install stable || return 1
         rustup default stable || return 1
-        log "Rust stable toolchain installed." "SUCCESS"
-
-        # Install essential Rust components
-        log "Installing rust-analyzer LSP server..."
-        rustup component add rust-analyzer || return 1
-
-        log "Installing rustfmt formatter..."
-        rustup component add rustfmt || return 1
-
-        log "Installing clippy linter..."
-        rustup component add clippy || return 1
-
-        log "Rust components installed successfully." "SUCCESS"
+        rustup component add rust-analyzer rustfmt clippy || return 1
+        log "Rust toolchain and components installed successfully." "SUCCESS"
     else
         log "rustup not found. Cannot install Rust components." "ERROR"
         return 1
@@ -1156,21 +1166,46 @@ install_rust_support() {
         return 1
     fi
 
-    # Install cargo extensions
-    log "Installing cargo-edit (add/remove dependencies)..."
-    cargo install cargo-edit || {
-        log "Failed to install required cargo-edit tools." "ERROR"
-        return 1
-    }
+    # Install cargo extensions: prefer prebuilt Homebrew bottles (seconds vs
+    # 8+ minutes compiling cargo + OpenSSL from source), then prebuilt GitHub
+    # release for cargo-outdated, falling back to `cargo install --locked`.
+    local need_edit=false
+    local need_outdated=false
+    command -v cargo-upgrade > /dev/null 2>&1 || need_edit=true
+    command -v cargo-outdated > /dev/null 2>&1 || need_outdated=true
 
-    log "Installing cargo-outdated (check for outdated dependencies)..."
-    # Its current openssl-sys dependency does not support Homebrew's default
-    # OpenSSL 4. Use the upstream-supported vendored feature for this tool only;
-    # do not downgrade system SSL or change global native-library settings.
-    cargo install cargo-outdated --features vendored-openssl || {
-        log "Failed to install required cargo-outdated." "ERROR"
-        return 1
-    }
+    if [[ ("$need_edit" == "true" || "$need_outdated" == "true") && "${MACOS_CI:-false}" != "true" ]] && command -v brew > /dev/null 2>&1; then
+        local brew_cargo_tools=()
+        [[ "$need_edit" == "true" ]] && brew_cargo_tools+=(cargo-edit)
+        [[ "$need_outdated" == "true" ]] && brew_cargo_tools+=(cargo-outdated)
+        log "Installing prebuilt Cargo extensions via Homebrew (${brew_cargo_tools[*]})..."
+        brew install "${brew_cargo_tools[@]}" || log "Homebrew install of ${brew_cargo_tools[*]} failed; falling back." "WARNING"
+        hash -r 2> /dev/null || true
+        command -v cargo-upgrade > /dev/null 2>&1 && need_edit=false
+        command -v cargo-outdated > /dev/null 2>&1 && need_outdated=false
+    fi
+
+    if [[ "$need_edit" == "true" ]]; then
+        log "Installing cargo-edit (add/remove dependencies)..."
+        cargo install --locked cargo-edit || {
+            log "Failed to install required cargo-edit tools." "ERROR"
+            return 1
+        }
+    fi
+
+    if [[ "$need_outdated" == "true" ]]; then
+        log "Installing cargo-outdated (check for outdated dependencies)..."
+        if ! install_cargo_outdated_release "$CARGO_BIN_DIR"; then
+            # Its current openssl-sys dependency does not support Homebrew's default
+            # OpenSSL 4. Use the upstream-supported vendored feature for this tool only;
+            # do not downgrade system SSL or change global native-library settings.
+            cargo install --locked cargo-outdated --features vendored-openssl || {
+                log "Failed to install required cargo-outdated." "ERROR"
+                return 1
+            }
+        fi
+    fi
+
     if ! cargo upgrade --help > /dev/null 2>&1 || ! cargo outdated --version > /dev/null 2>&1; then
         log "Rust Cargo extensions did not pass their installed-command checks." "ERROR"
         return 1
@@ -1394,22 +1429,24 @@ install_syntax_highlighting() {
     if [[ "$shell_name" == "zsh" ]]; then
         log "Detected zsh - installing zsh plugins..."
 
-        # zsh-vi-mode: enhanced vi mode (cursor shapes, text objects, surround)
         if is_installed "brew"; then
-            brew install zsh-vi-mode || log "Error installing zsh-vi-mode via brew." "WARNING"
-        elif [[ "$DISTRO" == "arch" ]]; then
-            install_aur_packages "zsh-vi-mode" || _install_zsh_vi_mode_from_source
+            # Batch zsh plugins into one Homebrew call (and skip if already present via Brewfile.cli_tools).
+            local brew_prefix missing_zsh_plugins=()
+            brew_prefix="$(brew --prefix 2> /dev/null || true)"
+            [[ -n "$brew_prefix" && -d "$brew_prefix/opt/zsh-vi-mode" ]] || missing_zsh_plugins+=(zsh-vi-mode)
+            [[ -n "$brew_prefix" && -d "$brew_prefix/share/zsh-autosuggestions" ]] || missing_zsh_plugins+=(zsh-autosuggestions)
+            [[ -n "$brew_prefix" && -d "$brew_prefix/share/zsh-syntax-highlighting" ]] || missing_zsh_plugins+=(zsh-syntax-highlighting)
+            if [[ ${#missing_zsh_plugins[@]} -gt 0 ]]; then
+                brew install "${missing_zsh_plugins[@]}" || log "Error installing zsh plugins (${missing_zsh_plugins[*]}) via brew." "WARNING"
+            else
+                log "zsh plugins are already installed via Homebrew."
+            fi
         else
-            _install_zsh_vi_mode_from_source
-        fi
-
-        # zsh-autosuggestions + zsh-syntax-highlighting
-        if is_installed "brew"; then
-            brew install zsh-autosuggestions || log "Error installing zsh-autosuggestions via brew." "WARNING"
-            brew install zsh-syntax-highlighting || log "Error installing zsh-syntax-highlighting via brew." "WARNING"
-        elif [[ "$DISTRO" == "arch" ]]; then
-            install_packages "zsh-autosuggestions" "zsh-syntax-highlighting"
-        else
+            if [[ "$DISTRO" == "arch" ]]; then
+                install_aur_packages "zsh-vi-mode" || _install_zsh_vi_mode_from_source
+            else
+                _install_zsh_vi_mode_from_source
+            fi
             install_packages "zsh-autosuggestions" "zsh-syntax-highlighting"
         fi
     else
@@ -1477,7 +1514,7 @@ _install_blesh_from_source() {
         return 1
     }
 
-    make -C "$tmp_dir/ble.sh" install PREFIX="$HOME/.local" || {
+    make -j"$(get_nproc)" -C "$tmp_dir/ble.sh" install PREFIX="$HOME/.local" || {
         log "Failed to build/install blesh." "ERROR"
         rm -rf "$tmp_dir"
         return 1
@@ -1576,25 +1613,17 @@ install_cli_tools_core() {
         else
             log "Xcode Command Line Tools are already installed."
         fi
+    elif is_installed "brew"; then
+        log "Installing CLI core via Homebrew/Linuxbrew..."
+        brew install htop gnupg cloc cmake || log "Error installing base CLI tools via Homebrew." "WARNING"
+        brew bundle --file="$GNU_DIR/brewfiles/Brewfile.cli_tools" || log "Error with Brewfile.cli_tools" "WARNING"
     elif [[ "$DISTRO" == "arch" ]]; then
-        if is_installed "brew"; then
-            log "Installing CLI core via Homebrew/Linuxbrew..."
-            brew install htop gnupg cloc cmake || log "Error installing base CLI tools via Homebrew." "WARNING"
-            brew bundle --file="$GNU_DIR/brewfiles/Brewfile.cli_tools" || log "Error with Brewfile.cli_tools" "WARNING"
-        else
-            log "Homebrew not found; falling back to distro packages for CLI core tools..."
-            install_packages "htop" "gnupg" "cloc" "cmake"
-            install_packages "eza" "bat" "ripgrep" "fd" "fzf" "zoxide" "lazygit" "tmux" "starship"
-        fi
+        log "Homebrew not found; falling back to distro packages for CLI core tools..."
+        install_packages "htop" "gnupg" "cloc" "cmake" \
+            "eza" "bat" "ripgrep" "fd" "fzf" "zoxide" "lazygit" "tmux" "starship"
     else
-        if is_installed "brew"; then
-            log "Installing CLI core via Homebrew/Linuxbrew..."
-            brew install htop gnupg cloc cmake || log "Error installing base CLI tools via Homebrew." "WARNING"
-            brew bundle --file="$GNU_DIR/brewfiles/Brewfile.cli_tools" || log "Error with Brewfile.cli_tools" "WARNING"
-        else
-            log "Homebrew not found; falling back to distro packages for available CLI core tools..."
-            install_packages "htop" "gpg" "cloc" "cmake" "tmux" "fzf" "ripgrep" "zoxide"
-        fi
+        log "Homebrew not found; falling back to distro packages for available CLI core tools..."
+        install_packages "htop" "gpg" "cloc" "cmake" "tmux" "fzf" "ripgrep" "zoxide"
     fi
 
     install_step_cli
@@ -1641,7 +1670,7 @@ install_cli_tools() {
     log "Setting up oh-my-tmux..."
     if [[ ! -d "$HOME/.tmux" ]]; then
         log "Cloning oh-my-tmux..."
-        git clone https://github.com/gpakosz/.tmux.git "$HOME/.tmux" || log "Error cloning oh-my-tmux." "WARNING"
+        git clone --depth 1 https://github.com/gpakosz/.tmux.git "$HOME/.tmux" || log "Error cloning oh-my-tmux." "WARNING"
     else
         log "oh-my-tmux already installed, updating..."
         git -C "$HOME/.tmux" pull || log "Error updating oh-my-tmux." "WARNING"
@@ -1748,23 +1777,16 @@ install_editor_symlinks() {
 install_python_env() {
     log "Installing Python environment manager (uv)..."
 
-    # Install uv if not present (brew is prereq for both macOS and Linux)
-    if ! is_installed "uv"; then
-        log "Installing uv..."
-        brew install uv || {
-            log "Brew install failed, falling back to curl..." "WARNING"
-            curl -LsSf https://astral.sh/uv/install.sh | sh
-            export PATH="$HOME/.local/bin:$PATH"
-            add_to_path "$HOME/.local/bin" "uv"
-        }
-        log "uv installed successfully." "SUCCESS"
-    else
-        if brew list --formula uv > /dev/null 2>&1; then
+    if is_installed "uv"; then
+        if command -v brew > /dev/null 2>&1 && brew list --formula uv > /dev/null 2>&1; then
             log "uv already installed; updates are managed by Homebrew."
-        else
+        elif [[ "${CI:-false}" != "true" ]]; then
             log "uv already installed, updating..."
             uv self update || log "Failed to update uv." "WARNING"
         fi
+    else
+        ensure_uv_installed || return 1
+        log "uv installed successfully." "SUCCESS"
     fi
 
     # Install global tools via uv

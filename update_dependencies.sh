@@ -27,39 +27,22 @@ git pull origin main || git pull origin master || {
 # No version tracking needed - they're installed fresh via prereq_packages.sh
 log "npm packages: Run 'make js' or 'make yaml' etc. to reinstall at latest." "INFO"
 
-# Update Python packages, using the same tool install_python_prereqs used:
-# uv on NO_ADMIN Linux, pipx everywhere else.
+# Update Python packages using uv when available (matching install_python_prereqs),
+# falling back to pipx.
 if [[ -f "requirements.txt" ]]; then
     log "Updating Python packages..."
     py_tool=""
-    if [[ "$OS" == "Linux" ]] && no_admin_mode; then
-        command -v uv &> /dev/null && py_tool="uv"
+    if command -v uv &> /dev/null; then
+        py_tool="uv"
     elif command -v pipx &> /dev/null; then
         py_tool="pipx"
     fi
 
     if [[ -n "$py_tool" ]]; then
-        while IFS= read -r package || [ -n "$package" ]; do
-            # Skip empty lines and comments
-            [[ -z "$package" || "$package" =~ ^# ]] && continue
-
-            package_spec=$(echo "$package" | xargs)
-
-            # Extract package name (before [extras] or version specifiers)
-            pkg_name=$(echo "$package_spec" | sed 's/\[.*\]//g' | sed 's/[><=!].*//g' | xargs)
-
-            log "Reinstalling $pkg_name with $py_tool spec \"$package_spec\"..."
-            if [[ "$py_tool" == "uv" ]]; then
-                uv tool install --force --upgrade "$package_spec" ||
-                    log "Failed to reinstall $pkg_name via uv." "WARNING"
-            else
-                pipx install --include-deps --force "$package_spec" ||
-                    log "Failed to reinstall $pkg_name via pipx." "WARNING"
-            fi
-        done < requirements.txt
+        install_python_requirements_tools "$py_tool" "true"
         log "Python packages updated successfully." "SUCCESS"
     else
-        log "Neither pipx nor (on NO_ADMIN Linux) uv found. Skipping Python updates." "WARNING"
+        log "Neither uv nor pipx found. Skipping Python updates." "WARNING"
     fi
 else
     log "requirements.txt not found. Skipping Python updates." "WARNING"

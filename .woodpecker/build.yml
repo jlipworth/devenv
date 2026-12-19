@@ -14,6 +14,8 @@ when:
         - prereq_packages.sh
         - versions.conf
         - makefile
+        - brewfiles/Brewfile.emacs-30
+        - brewfiles/Brewfile.neovim-build
         - .spacemacs
         - jal-functions.el
         - snippets/**
@@ -50,6 +52,7 @@ steps:
             - build_emacs30.sh
             - common_utils.sh
             - versions.conf
+            - brewfiles/Brewfile.emacs-30
             - .spacemacs
             - jal-functions.el
             - snippets/**
@@ -78,10 +81,26 @@ steps:
   - name: build-and-verify-neovim
     image: *emacs_image
     # Runs after Emacs to limit peak load on the node, or alone when the
-    # Emacs step was skipped.
+    # Emacs step was skipped. Skip on Emacs-only changes.
     depends_on:
       - name: build-and-verify-emacs
         optional: true
+    when:
+      - event: [push, pull_request]
+        path:
+          include:
+            - build_neovim.sh
+            - common_utils.sh
+            - prereq_packages.sh
+            - versions.conf
+            - makefile
+            - brewfiles/Brewfile.neovim-build
+            - nvim/**
+            - tests/nvim/**
+            - ci/neovim-smoke.sh
+            - ci/nvim-wait-for-mason.lua
+            - .woodpecker/build.yml
+      - event: [manual, cron]
     environment:
       DEBIAN_FRONTEND: noninteractive
       CI: "true"

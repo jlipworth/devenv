@@ -6,9 +6,10 @@ macos_ci_download_cache() {
     cache_root="$(cd "$cache_root" && pwd -P)"
     export npm_config_cache="$cache_root/npm"
     export NPM_CONFIG_CACHE="$npm_config_cache"
+    export UV_CACHE_DIR="$cache_root/uv"
     export CARGO_HOME="$HOME/.cargo"
     export OPAMROOT="$HOME/.opam"
-    mkdir -p "$npm_config_cache" "$cache_root/cargo-archives" \
+    mkdir -p "$npm_config_cache" "$UV_CACHE_DIR" "$cache_root/cargo-archives" \
         "$cache_root/cargo-git" "$cache_root/opam" \
         "$HOME/.cargo/registry" "$HOME/.cargo/git" "$HOME/.opam"
     macos_ci_cache_link "$cache_root/cargo-archives" "$CARGO_HOME/registry/cache"

@@ -18,6 +18,13 @@ if [[ -n "$BASH_VERSION" ]]; then
     unset _blesh_path
 fi
 
+# Resolve Homebrew prefix once per shell startup (avoids 4+ slow `brew --prefix`
+# Ruby invocations across nvm, libpq, and zsh plugins).
+_brew_prefix="${HOMEBREW_PREFIX:-}"
+if [[ -z "$_brew_prefix" ]] && command -v brew &> /dev/null; then
+    _brew_prefix="$(brew --prefix 2>/dev/null)"
+fi
+
 # ======================================================================
 # NVM - Node Version Manager (load early so node/npm resolve correctly)
 # ======================================================================
@@ -25,14 +32,10 @@ if [ -z "$NVM_DIR" ]; then
     export NVM_DIR="$HOME/.nvm"
 fi
 _nvm_loaded=0
-if command -v brew &> /dev/null; then
-    _brew_nvm="$(brew --prefix nvm 2>/dev/null)"
-    if [ -s "$_brew_nvm/nvm.sh" ]; then
-        . "$_brew_nvm/nvm.sh"
-        [ -s "$_brew_nvm/etc/bash_completion.d/nvm" ] && . "$_brew_nvm/etc/bash_completion.d/nvm"
-        _nvm_loaded=1
-    fi
-    unset _brew_nvm
+if [ -n "$_brew_prefix" ] && [ -s "$_brew_prefix/opt/nvm/nvm.sh" ]; then
+    . "$_brew_prefix/opt/nvm/nvm.sh"
+    [ -s "$_brew_prefix/opt/nvm/etc/bash_completion.d/nvm" ] && . "$_brew_prefix/opt/nvm/etc/bash_completion.d/nvm"
+    _nvm_loaded=1
 fi
 if [ "$_nvm_loaded" -eq 0 ] && [ -s "$NVM_DIR/nvm.sh" ]; then
     . "$NVM_DIR/nvm.sh"
@@ -254,12 +257,8 @@ extract() {
 # LIBPQ - PostgreSQL client (keg-only, needs PATH)
 # ======================================================================
 # libpq is keg-only so we need to add it to PATH manually
-if [ -d "/home/linuxbrew/.linuxbrew/opt/libpq/bin" ]; then
-    export PATH="/home/linuxbrew/.linuxbrew/opt/libpq/bin:$PATH"
-elif [ -d "/opt/homebrew/opt/libpq/bin" ]; then
-    export PATH="/opt/homebrew/opt/libpq/bin:$PATH"
-elif [ -d "/usr/local/opt/libpq/bin" ]; then
-    export PATH="/usr/local/opt/libpq/bin:$PATH"
+if [ -n "$_brew_prefix" ] && [ -d "$_brew_prefix/opt/libpq/bin" ]; then
+    export PATH="$_brew_prefix/opt/libpq/bin:$PATH"
 fi
 
 # ======================================================================
@@ -318,7 +317,7 @@ if [[ -n "$ZSH_VERSION" ]]; then
         zvm_bindkey viins '^U' backward-kill-line
     }
     for _zsh_vm_path in \
-        "$(brew --prefix 2>/dev/null)/opt/zsh-vi-mode/share/zsh-vi-mode/zsh-vi-mode.plugin.zsh" \
+        "${_brew_prefix}/opt/zsh-vi-mode/share/zsh-vi-mode/zsh-vi-mode.plugin.zsh" \
         "/usr/share/zsh/plugins/zsh-vi-mode/zsh-vi-mode.plugin.zsh" \
         "${HOME}/.local/share/zsh-vi-mode/zsh-vi-mode.plugin.zsh"; do
         if [[ -f "$_zsh_vm_path" ]]; then
@@ -334,7 +333,7 @@ fi
 # ======================================================================
 if [[ -n "$ZSH_VERSION" ]]; then
     for _zsh_as_path in \
-        "$(brew --prefix 2>/dev/null)/share/zsh-autosuggestions/zsh-autosuggestions.zsh" \
+        "${_brew_prefix}/share/zsh-autosuggestions/zsh-autosuggestions.zsh" \
         "/usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh"; do
         if [[ -f "$_zsh_as_path" ]]; then
             source "$_zsh_as_path"
@@ -349,7 +348,7 @@ fi
 # ======================================================================
 if [[ -n "$ZSH_VERSION" ]]; then
     for _zsh_hl_path in \
-        "$(brew --prefix 2>/dev/null)/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh" \
+        "${_brew_prefix}/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh" \
         "/usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"; do
         if [[ -f "$_zsh_hl_path" ]]; then
             source "$_zsh_hl_path"
@@ -358,3 +357,4 @@ if [[ -n "$ZSH_VERSION" ]]; then
     done
     unset _zsh_hl_path
 fi
+unset _brew_prefix
