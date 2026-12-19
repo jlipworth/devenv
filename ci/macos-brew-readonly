@@ -107,10 +107,10 @@ case "$command_name" in
         done
         printf 'macOS CI Homebrew guard: dependencies already installed: %s\n' "${packages[*]:-(none)}"
         ;;
-    list)
+    list | ls)
         check_err="$(mktemp "${TMPDIR:-/tmp}/brew-guard.XXXXXX")"
         status=0
-        if "$real_brew" list "$@" 2> "$check_err"; then
+        if "$real_brew" "$command_name" "$@" 2> "$check_err"; then
             rm -f "$check_err"
             exit 0
         else
@@ -121,7 +121,7 @@ case "$command_name" in
             list_pkgs=()
             for arg in "$@"; do
                 case "$arg" in
-                    --cask | --casks | --formula | --formulae | --versions)
+                    --cask | --casks | --formula | --formulae | --versions | -v | --verbose)
                         list_flags+=("$arg")
                         ;;
                     -*) ;;

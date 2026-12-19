@@ -113,7 +113,7 @@ def is_cask_installed(name: str, casks: set[str]) -> bool:
     return name in casks or short in casks
 
 
-def formula_versions(name: str, prefix: Path) -> list[str]:
+def formula_cellar_dir(name: str, prefix: Path) -> Path | None:
     short = name.rsplit("/", 1)[-1]
     cellar_dir = prefix / "Cellar" / short
     if not cellar_dir.is_dir():
@@ -122,9 +122,24 @@ def formula_versions(name: str, prefix: Path) -> list[str]:
             resolved = opt_dir.resolve()
             if resolved.parent.parent.name == "Cellar":
                 cellar_dir = resolved.parent
-    if not cellar_dir.is_dir():
+    return cellar_dir if cellar_dir.is_dir() else None
+
+
+def formula_versions(name: str, prefix: Path) -> list[str]:
+    cellar_dir = formula_cellar_dir(name, prefix)
+    if cellar_dir is None:
         return []
     return sorted(p.name for p in cellar_dir.iterdir() if p.is_dir() and not p.name.startswith("."))
+
+
+def package_files(root: Path | None) -> list[str]:
+    if root is None or not root.is_dir():
+        return []
+    files: list[str] = []
+    for path in sorted(root.rglob("*")):
+        if path.is_file() or path.is_symlink():
+            files.append(str(path))
+    return files
 
 
 def cask_versions(name: str, prefix: Path) -> list[str]:
@@ -186,6 +201,7 @@ def handle_list(args: list[str]) -> int:
     cask = False
     formula = False
     versions = False
+    verbose = False
     positional: list[str] = []
     for arg in args:
         if arg in ("--cask", "--casks"):
@@ -194,6 +210,8 @@ def handle_list(args: list[str]) -> int:
             formula = True
         elif arg == "--versions":
             versions = True
+        elif arg in ("-v", "--verbose"):
+            verbose = True
         elif not arg.startswith("-"):
             positional.append(arg)
     if len(positional) < 2:
@@ -204,8 +222,10 @@ def handle_list(args: list[str]) -> int:
 
     missing = False
     for pkg in packages:
+        is_cask_match = False
         if cask:
             found = is_cask_installed(pkg, casks)
+            is_cask_match = found
             vers = cask_versions(pkg, prefix) if (found and versions) else []
         elif formula:
             found = is_formula_installed(pkg, prefix, taps, formulae)
@@ -216,6 +236,7 @@ def handle_list(args: list[str]) -> int:
                 vers = formula_versions(pkg, prefix) if versions else []
             elif is_cask_installed(pkg, casks):
                 found = True
+                is_cask_match = True
                 vers = cask_versions(pkg, prefix) if versions else []
             else:
                 found = False
@@ -224,7 +245,15 @@ def handle_list(args: list[str]) -> int:
         if not found:
             missing = True
             continue
-        if versions:
+        if verbose:
+            root = (
+                prefix / "Caskroom" / pkg.rsplit("/", 1)[-1]
+                if is_cask_match
+                else formula_cellar_dir(pkg, prefix)
+            )
+            for file_path in package_files(root):
+                print(file_path)
+        elif versions:
             print(f"{pkg} {' '.join(vers)}" if vers else pkg)
         else:
             print(pkg)

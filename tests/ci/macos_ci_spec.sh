@@ -151,8 +151,9 @@ fi
 # Read-only fallback when Homebrew 5+ cannot write /opt/homebrew/var/homebrew/locks.
 mock_prefix="$tmp/mock-homebrew"
 mkdir -p "$mock_prefix/Cellar/pkgconf/2.5.1" "$mock_prefix/Cellar/bun/1.4.0" \
-    "$mock_prefix/Cellar/tree-sitter/0.25.0" "$mock_prefix/Caskroom/skim/1.7" \
-    "$mock_prefix/opt"
+    "$mock_prefix/Cellar/tree-sitter/0.25.0" "$mock_prefix/Cellar/libgccjit/16.2.0/include" \
+    "$mock_prefix/Caskroom/skim/1.7" "$mock_prefix/opt"
+: > "$mock_prefix/Cellar/libgccjit/16.2.0/include/libgccjit.h"
 ln -s "../Cellar/pkgconf/2.5.1" "$mock_prefix/opt/pkg-config"
 cat > "$mock_prefix/Cellar/bun/1.4.0/INSTALL_RECEIPT.json" << 'EOF'
 {"source": {"tap": "oven-sh/bun"}}
@@ -163,9 +164,9 @@ cat > "$tmp/brew-locked" << EOF
 case "\$1" in
     --prefix) printf '%s\n' "$mock_prefix" ;;
     tap) printf 'oven-sh/bun\n' ;;
-    list)
+    list | ls)
         if [[ "\$#" -eq 2 && "\$2" == "--formula" ]]; then
-            printf 'bun\npkgconf\ntree-sitter\n'
+            printf 'bun\nlibgccjit\npkgconf\ntree-sitter\n'
         elif [[ "\$#" -eq 2 && "\$2" == "--cask" ]]; then
             printf 'skim\n'
         else
@@ -221,6 +222,10 @@ MACOS_CI_REAL_BREW="$tmp/brew-locked" MACOS_CI_GUARD_LOG="$tmp/locked.log" \
 ts_ver="$(MACOS_CI_REAL_BREW="$tmp/brew-locked" MACOS_CI_GUARD_LOG="$tmp/locked.log" \
     "$guard_link" list --versions tree-sitter)"
 [[ "$ts_ver" == "tree-sitter 0.25.0" ]]
+# Emacs ./configure invokes `brew ls -v libgccjit` to locate headers and dylibs.
+jit_files="$(MACOS_CI_REAL_BREW="$tmp/brew-locked" MACOS_CI_GUARD_LOG="$tmp/locked.log" \
+    "$guard_link" ls -v libgccjit)"
+grep -Fq 'Cellar/libgccjit/16.2.0/include/libgccjit.h' <<< "$jit_files"
 MACOS_CI_REAL_BREW="$tmp/brew-locked" MACOS_CI_GUARD_LOG="$tmp/locked.log" \
     "$guard_link" list --cask skim > /dev/null
 if MACOS_CI_REAL_BREW="$tmp/brew-locked" MACOS_CI_GUARD_LOG="$tmp/locked.log" \
