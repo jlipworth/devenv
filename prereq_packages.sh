@@ -867,9 +867,17 @@ install_r_support() {
 
         # Create user library, register it on .libPaths() for this session (R
         # omits R_LIBS_USER from .libPaths() when the dir did not exist at
-        # startup), install languageserver in parallel if missing, and verify it
-        # actually loads (install.packages() only warns on build errors).
-        if MAKEFLAGS="${MAKEFLAGS:-"-j${make_jobs}"}" Rscript -e "
+        # startup), set HTTPUserAgent so Posit P3M serves binaries when
+        # available, install languageserver in parallel if missing, and verify
+        # it actually loads (install.packages() only warns on build errors).
+        # For distro R on Linux, keep /usr/bin ahead of Linuxbrew so system gcc
+        # uses matching system binutils rather than Linuxbrew's newer-glibc `as`.
+        local r_path="$PATH"
+        if [[ "$OS" == "Linux" && "$using_linuxbrew" != "true" ]]; then
+            r_path="/usr/bin:/bin:$PATH"
+        fi
+        if PATH="$r_path" MAKEFLAGS="${MAKEFLAGS:-"-j${make_jobs}"}" Rscript -e "
+            options(HTTPUserAgent = sprintf('R/%s R (%s)', getRversion(), paste(getRversion(), R.version['platform'], R.version['arch'], R.version['os'])))
             lib <- Sys.getenv('R_LIBS_USER')
             dir.create(lib, showWarnings = FALSE, recursive = TRUE)
             .libPaths(unique(c(lib, .libPaths())))

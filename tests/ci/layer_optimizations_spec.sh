@@ -117,16 +117,28 @@ if HOME="$tmp/home" GNU_DIR="$repo_root" PATH="$tmp/uv-fail-bin:/usr/bin:/bin" \
     exit 1
 fi
 
-# 3c. ensure_uv_installed must fail when download fails (no silent curl | sh),
-# and install_python_prereqs must fail when neither uv nor pipx is available.
-mkdir -p "$tmp/no-uv-bin"
-cp "$tmp/bin/uname" "$tmp/no-uv-bin/"
-printf '#!/usr/bin/env bash\nexit 1\n' > "$tmp/no-uv-bin/brew"
-printf '#!/usr/bin/env bash\nexit 22\n' > "$tmp/no-uv-bin/curl"
-chmod +x "$tmp/no-uv-bin/brew" "$tmp/no-uv-bin/curl"
-if HOME="$tmp/home-no-uv" GNU_DIR="$repo_root" PATH="$tmp/no-uv-bin:/usr/bin:/bin" \
+# 3c. ensure_uv_installed must fail when download fails (no silent curl | sh):
+# under Linux NO_ADMIN it fails immediately; on Darwin it falls back to pipx
+# and propagates pipx install failure.
+mkdir -p "$tmp/no-uv-linux" "$tmp/no-uv-darwin"
+printf '#!/usr/bin/env bash\nprintf "Linux\\n"\n' > "$tmp/no-uv-linux/uname"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$tmp/no-uv-linux/brew"
+printf '#!/usr/bin/env bash\nexit 22\n' > "$tmp/no-uv-linux/curl"
+chmod +x "$tmp/no-uv-linux/"*
+if HOME="$tmp/home-no-uv-linux" GNU_DIR="$repo_root" PATH="$tmp/no-uv-linux:/usr/bin:/bin" \
     NO_ADMIN=true "$repo_root/prereq_packages.sh" install_python_prereqs > /dev/null 2>&1; then
-    echo "install_python_prereqs must fail when uv bootstrap fails and pipx is unavailable" >&2
+    echo "install_python_prereqs must fail when uv bootstrap fails under Linux NO_ADMIN" >&2
+    exit 1
+fi
+
+cp "$tmp/bin/uname" "$tmp/no-uv-darwin/"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$tmp/no-uv-darwin/brew"
+printf '#!/usr/bin/env bash\nexit 22\n' > "$tmp/no-uv-darwin/curl"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$tmp/no-uv-darwin/pipx"
+chmod +x "$tmp/no-uv-darwin/"*
+if HOME="$tmp/home-no-uv-darwin" GNU_DIR="$repo_root" PATH="$tmp/no-uv-darwin:/usr/bin:/bin" \
+    "$repo_root/prereq_packages.sh" install_python_prereqs > /dev/null 2>&1; then
+    echo "install_python_prereqs must fail when uv fails and pipx fallback fails" >&2
     exit 1
 fi
 
