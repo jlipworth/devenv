@@ -61,6 +61,6 @@ if python3 "$script" --bogus 2> /dev/null; then
 fi
 
 # ai-tools layer must invoke the merge.
-grep -q 'bin/claude-settings-defaults' "$repo_root/prereq_packages.sh"
+grep -q 'bin/claude-settings-defaults' "$repo_root/layers/ai_tools.sh"
 
 echo "Claude settings defaults tests passed"

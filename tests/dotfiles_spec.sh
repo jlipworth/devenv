@@ -8,7 +8,7 @@ export HOME="$fixture/home" GNU_DIR="$fixture/checkout" GNU_FILES_DIR="$fixture/
 export PATH="$fixture/bin:/usr/bin:/bin" SHELL=/bin/zsh CI=true
 unset NVM_DIR NVM_BIN BASH_ENV
 mkdir -p "$HOME/.tmux" "$HOME/.config/ghostty" "$GNU_DIR/.git" "$fixture/bin"
-for file in makefile common_utils.sh prereq_packages.sh .spacemacs .vimrc .shell_aliases .tmux.conf.local ghostty; do
+for file in makefile common_utils.sh prereq_packages.sh layers .spacemacs .vimrc .shell_aliases .tmux.conf.local ghostty; do
     ln -s "$repo/$file" "$GNU_DIR/$file"
 done
 

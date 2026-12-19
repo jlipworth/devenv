@@ -2,7 +2,7 @@
 # Language/editor layer tests - run in parallel
 # All use the pre-built CI image with dependencies already installed.
 # Fast compatible layers are grouped to reduce container churn on the runner,
-# and per-step path filters run only the affected layers on targeted PRs.
+# and per-step path filters map each layers/*.sh module to its own CI job.
 
 # Branch pushes are covered by their pull request. Changes that cannot affect
 # the layer installers skip this workflow; manual runs and the weekly cron run
@@ -63,16 +63,6 @@ variables:
     HOMEBREW_NO_INSTALL_CLEANUP: "1"
     HOMEBREW_NO_ENV_HINTS: "1"
     HOMEBREW_NO_ANALYTICS: "1"
-  - &shared_when
-    - event: [push, pull_request]
-      path:
-        include: &shared_paths
-          - prereq_packages.sh
-          - common_utils.sh
-          - makefile
-          - versions.conf
-          - .woodpecker/layers.yml
-    - event: [manual, cron]
 
 steps:
   - name: layers-editor-core
@@ -84,6 +74,8 @@ steps:
         path:
           include:
             - prereq_packages.sh
+            - layers/system.sh
+            - layers/editor.sh
             - common_utils.sh
             - makefile
             - versions.conf
@@ -107,6 +99,8 @@ steps:
         path:
           include:
             - prereq_packages.sh
+            - layers/system.sh
+            - layers/npm_fast.sh
             - common_utils.sh
             - makefile
             - versions.conf
@@ -128,6 +122,8 @@ steps:
         path:
           include:
             - prereq_packages.sh
+            - layers/system.sh
+            - layers/brew_fast.sh
             - common_utils.sh
             - makefile
             - versions.conf
@@ -151,6 +147,8 @@ steps:
         path:
           include:
             - prereq_packages.sh
+            - layers/system.sh
+            - layers/python.sh
             - common_utils.sh
             - makefile
             - versions.conf
@@ -165,7 +163,18 @@ steps:
     image: *ci_image
     depends_on: []
     environment: *layer_env
-    when: *shared_when
+    when:
+      - event: [push, pull_request]
+        path:
+          include:
+            - prereq_packages.sh
+            - layers/system.sh
+            - layers/markdown.sh
+            - common_utils.sh
+            - makefile
+            - versions.conf
+            - .woodpecker/layers.yml
+      - event: [manual, cron]
     commands:
       - make markdown
 
@@ -178,6 +187,8 @@ steps:
         path:
           include:
             - prereq_packages.sh
+            - layers/system.sh
+            - layers/latex.sh
             - common_utils.sh
             - makefile
             - versions.conf
@@ -191,7 +202,18 @@ steps:
     image: *ci_image
     depends_on: []
     environment: *layer_env
-    when: *shared_when
+    when:
+      - event: [push, pull_request]
+        path:
+          include:
+            - prereq_packages.sh
+            - layers/system.sh
+            - layers/r.sh
+            - common_utils.sh
+            - makefile
+            - versions.conf
+            - .woodpecker/layers.yml
+      - event: [manual, cron]
     commands:
       - make r
       - Rscript -e 'stopifnot(requireNamespace("languageserver", quietly=TRUE))'
@@ -205,6 +227,8 @@ steps:
         path:
           include:
             - prereq_packages.sh
+            - layers/system.sh
+            - layers/c_cpp.sh
             - common_utils.sh
             - makefile
             - versions.conf
@@ -224,6 +248,8 @@ steps:
         path:
           include:
             - prereq_packages.sh
+            - layers/system.sh
+            - layers/js.sh
             - common_utils.sh
             - makefile
             - versions.conf
@@ -243,6 +269,8 @@ steps:
         path:
           include:
             - prereq_packages.sh
+            - layers/system.sh
+            - layers/kubernetes.sh
             - common_utils.sh
             - makefile
             - versions.conf
@@ -261,6 +289,8 @@ steps:
         path:
           include:
             - prereq_packages.sh
+            - layers/system.sh
+            - layers/ocaml.sh
             - common_utils.sh
             - makefile
             - versions.conf
@@ -280,6 +310,8 @@ steps:
         path:
           include:
             - prereq_packages.sh
+            - layers/system.sh
+            - layers/terraform.sh
             - common_utils.sh
             - makefile
             - versions.conf
@@ -293,7 +325,18 @@ steps:
     image: *ci_image
     depends_on: []
     environment: *layer_env
-    when: *shared_when
+    when:
+      - event: [push, pull_request]
+        path:
+          include:
+            - prereq_packages.sh
+            - layers/system.sh
+            - layers/rust.sh
+            - common_utils.sh
+            - makefile
+            - versions.conf
+            - .woodpecker/layers.yml
+      - event: [manual, cron]
     commands:
       - make rust
       - export PATH="$HOME/.cargo/bin:$PATH" && command -v rustup && command -v cargo && cargo outdated --version
@@ -307,6 +350,8 @@ steps:
         path:
           include:
             - prereq_packages.sh
+            - layers/system.sh
+            - layers/swift.sh
             - common_utils.sh
             - makefile
             - versions.conf
@@ -326,6 +371,8 @@ steps:
         path:
           include:
             - prereq_packages.sh
+            - layers/system.sh
+            - layers/ai_tools.sh
             - common_utils.sh
             - makefile
             - versions.conf
@@ -355,6 +402,8 @@ steps:
         path:
           include:
             - prereq_packages.sh
+            - layers/system.sh
+            - layers/cli_tools.sh
             - common_utils.sh
             - makefile
             - versions.conf
@@ -378,6 +427,8 @@ steps:
         path:
           include:
             - prereq_packages.sh
+            - layers/system.sh
+            - layers/neovim.sh
             - common_utils.sh
             - makefile
             - versions.conf

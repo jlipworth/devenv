@@ -71,12 +71,15 @@ done
 # Exercise the actual Make routes and dispatcher without executing either
 # installation backend. The full-setup fixture includes only its Neovim step.
 cp "$repo_root/makefile" .
+ln -s "$repo_root/layers" layers
+cp "$repo_root/prereq_packages.sh" prereq_packages_real.sh
 printf '\nfull-setup:\n\t@$(MAKE) neovim\n' >> makefile
-sed '/^main /d' "$repo_root/prereq_packages.sh" > prereq_packages.sh
-cat >> prereq_packages.sh << 'EOF'
+cat > prereq_packages.sh << 'EOF'
+#!/bin/bash
+source "$GNU_DIR/prereq_packages_real.sh"
 install_neovim_source() { printf '%s\n' source; }
 install_neovim_package() { printf '%s\n' package; }
-main "${1:-}"
+main "$@"
 EOF
 chmod +x prereq_packages.sh
 make_bin="$(command -v make)"

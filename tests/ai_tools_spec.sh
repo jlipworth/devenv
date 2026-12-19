@@ -46,15 +46,15 @@ env -u NVM_BIN -u NVM_DIR HOME="$home" GNU_DIR="$repo_root" \
 
 # OpenCode must not regress into the generic npm package list, and the macOS
 # installation must use the reviewed upstream tap.
-if grep -Eq 'ai_packages=.*opencode-ai' "$repo_root/prereq_packages.sh"; then
+if grep -Eq 'ai_packages=.*opencode-ai' "$repo_root/prereq_packages.sh" "$repo_root/layers/ai_tools.sh"; then
     echo "OpenCode must not be installed by the generic npm AI package loop" >&2
     exit 1
 fi
-grep -q 'install_opencode' "$repo_root/prereq_packages.sh"
+grep -q 'install_opencode' "$repo_root/layers/ai_tools.sh"
 grep -q '^tap "anomalyco/tap"$' "$repo_root/brewfiles/Brewfile.ai_tools"
 grep -q '^brew "anomalyco/tap/opencode"$' "$repo_root/brewfiles/Brewfile.ai_tools"
-grep -q 'brew trust --formula anomalyco/tap/opencode' "$repo_root/prereq_packages.sh"
-grep -q 'https://opencode.ai/install' "$repo_root/prereq_packages.sh"
+grep -q 'brew trust --formula anomalyco/tap/opencode' "$repo_root/layers/ai_tools.sh"
+grep -q 'https://opencode.ai/install' "$repo_root/layers/ai_tools.sh"
 
 # Exercise the macOS migration path with package managers mocked: remove the
 # legacy npm package first, then install the tap-owned formula. The curl mock
@@ -107,12 +107,12 @@ grep -Fq "brew bundle --file=$repo_root/brewfiles/Brewfile.ai_tools" "$install_l
 # Gemini CLI is replaced by the Antigravity CLI: it must not be reinstalled via
 # npm, the legacy package must be removed, and agy installs via the cask on
 # macOS and the official installer on Linux.
-if grep -Eq 'ai_packages=.*gemini-cli|install -g .*gemini-cli' "$repo_root/prereq_packages.sh"; then
+if grep -Eq 'ai_packages=.*gemini-cli|install -g .*gemini-cli' "$repo_root/prereq_packages.sh" "$repo_root/layers/ai_tools.sh"; then
     echo "Gemini CLI must not be installed anymore" >&2
     exit 1
 fi
 grep -q '^cask "antigravity-cli"$' "$repo_root/brewfiles/Brewfile.ai_tools"
-grep -q 'https://antigravity.google/cli/install.sh' "$repo_root/prereq_packages.sh"
+grep -q 'https://antigravity.google/cli/install.sh' "$repo_root/layers/ai_tools.sh"
 grep -q "alias agyy='agy --dangerously-skip-permissions'" "$repo_root/.shell_aliases"
 if grep -q 'geminy' "$repo_root/.shell_aliases"; then
     echo "geminy alias must be removed" >&2

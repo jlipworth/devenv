@@ -110,10 +110,10 @@ printf 'mock-emacs:%s\n' "$*"
 EOF
 chmod +x "$wrapper_root/emacs" "$mock_app/Contents/MacOS/Emacs"
 [[ "$("$wrapper_root"/emacs --batch smoke)" == 'mock-emacs:--batch smoke' ]]
-grep -q 'brew trust --formula hashicorp/tap/terraform' "$repo_root/prereq_packages.sh"
-grep -q 'brew trust --formula oven-sh/bun/bun' "$repo_root/prereq_packages.sh"
-grep -q 'uv already installed; updates are managed by Homebrew' "$repo_root/prereq_packages.sh"
-grep -q 'MACOS_CI:-false.*brew list --cask codex' "$repo_root/prereq_packages.sh"
+grep -q 'brew trust --formula hashicorp/tap/terraform' "$repo_root/layers/terraform.sh"
+grep -q 'brew trust --formula oven-sh/bun/bun' "$repo_root/layers/js.sh"
+grep -q 'uv already installed; updates are managed by Homebrew' "$repo_root/layers/python.sh"
+grep -q 'MACOS_CI:-false.*brew list --cask codex' "$repo_root/layers/ai_tools.sh"
 grep -q '^NODE_VERSION="26"$' "$repo_root/versions.conf"
 grep -q 'normalized_remote#git@github.com:' "$repo_root/build_emacs30.sh"
 grep -q '^SPACEMACS_BRANCH="working"$' "$repo_root/build_emacs30.sh"
@@ -123,18 +123,18 @@ grep -q 'remote\.\$remote_name\.fetch' "$repo_root/build_emacs30.sh"
 grep -q -- '--branch working' "$repo_root/ci/macos-full-setup.sh"
 grep -q 'refs/heads/develop:refs/remotes/origin/develop' "$repo_root/ci/macos-full-setup.sh"
 [[ "$(grep -c 'prereq_packages.sh.*create_snippet_symlink' "$repo_root/build_emacs30.sh")" -ge 2 ]]
-grep -q 'uv tool install --force ipython --with ipykernel' "$repo_root/prereq_packages.sh"
-if grep -q 'uv tool install ipykernel' "$repo_root/prereq_packages.sh"; then
+grep -q 'uv tool install --force ipython --with ipykernel' "$repo_root/layers/python.sh"
+if grep -q 'uv tool install ipykernel' "$repo_root/prereq_packages.sh" "$repo_root"/layers/*.sh; then
     echo "ipykernel must be injected into a tool environment, not installed as a standalone uv tool" >&2
     exit 1
 fi
-if grep -q 'sh.rustup.rs | sh' "$repo_root/prereq_packages.sh"; then
+if grep -q 'sh.rustup.rs | sh' "$repo_root/prereq_packages.sh" "$repo_root"/layers/*.sh; then
     echo "rustup must not be installed via curl | sh: a failed download exits 0 in sh" >&2
     exit 1
 fi
-grep -q -- '-o "$rustup_init" https://sh.rustup.rs' "$repo_root/prereq_packages.sh"
-if grep -Eq '(^|[[:space:]])tac([[:space:]]|$)' "$repo_root/prereq_packages.sh"; then
-    echo "prereq_packages.sh must not require GNU tac on macOS" >&2
+grep -q -- '-o "$rustup_init" https://sh.rustup.rs' "$repo_root/layers/rust.sh"
+if grep -Eq '(^|[[:space:]])tac([[:space:]]|$)' "$repo_root/prereq_packages.sh" "$repo_root"/layers/*.sh; then
+    echo "prereq_packages.sh and layers/*.sh must not require GNU tac on macOS" >&2
     exit 1
 fi
 

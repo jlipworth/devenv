@@ -17,6 +17,8 @@ repos:
             bin/codex_toml\.py|
             bin/use-native-ai-notifications|
             prereq_packages\.sh|
+            layers/ai_tools\.sh|
+            layers/system\.sh|
             makefile|
             tests/codex_config_spec\.sh
           )$
@@ -25,7 +27,15 @@ repos:
         entry: ./tests/ai_tools_spec.sh
         language: system
         pass_filenames: false
-        files: ^(common_utils\.sh|prereq_packages\.sh|brewfiles/Brewfile\.ai_tools|tests/ai_tools_spec\.sh)$
+        files: |
+          (?x)^(
+            common_utils\.sh|
+            prereq_packages\.sh|
+            layers/ai_tools\.sh|
+            layers/system\.sh|
+            brewfiles/Brewfile\.ai_tools|
+            tests/ai_tools_spec\.sh
+          )$
 
   # General file formatting hooks
   - repo: https://github.com/pre-commit/pre-commit-hooks

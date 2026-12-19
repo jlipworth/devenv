@@ -80,6 +80,6 @@ run Linux > "$tmp/linux.log"
 [ ! -e "$home/Library" ]
 
 # ai-tools layer must invoke the installer.
-grep -q '^    install_claude_safari_mcp$' "$repo_root/prereq_packages.sh"
+grep -q '^    install_claude_safari_mcp$' "$repo_root/layers/ai_tools.sh"
 
 echo "Claude Safari MCP install tests passed"

@@ -4,7 +4,7 @@ repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/fonts-spec.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 
-python3 - "$repo_root" "$tmp" <<'PY'
+python3 - "$repo_root" "$tmp" << 'PY'
 import contextlib, importlib.util, io, os, pathlib, sys, unittest.mock as mock
 sys.dont_write_bytecode = True
 root, temp = map(pathlib.Path, sys.argv[1:])
@@ -69,12 +69,12 @@ PY
 mkdir -p "$tmp/fixture"
 cp "$repo_root/bundled_fonts.py" "$tmp/fixture/"
 if HOME="$tmp/caller-home" GNU_DIR="$tmp/fixture" \
-  "$repo_root/prereq_packages.sh" install_editor_prereqs >"$tmp/caller.log" 2>&1; then
-  echo "editor prereqs incorrectly succeeded with a missing font source" >&2
-  exit 1
+    "$repo_root/prereq_packages.sh" install_editor_prereqs > "$tmp/caller.log" 2>&1; then
+    echo "editor prereqs incorrectly succeeded with a missing font source" >&2
+    exit 1
 fi
 if grep -Fq 'Installing vim-plug' "$tmp/caller.log"; then
-  echo "editor prereqs continued after font failure" >&2
-  exit 1
+    echo "editor prereqs continued after font failure" >&2
+    exit 1
 fi
 printf 'Bundled font install, verification, destination and failure propagation specs passed\n'

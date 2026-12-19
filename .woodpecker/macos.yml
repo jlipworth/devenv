@@ -9,6 +9,7 @@ when:
   path:
     include:
       - "*.sh"
+      - layers/*.sh
       - makefile
       - versions.conf
       - requirements.txt

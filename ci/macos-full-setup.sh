@@ -165,9 +165,15 @@ export PATH="$guard_bin:$EMACS_PREFIX/bin:$HOME/.local/bin:$npm_config_prefix/bi
 source "$repo_root/ci/macos-download-cache.sh"
 macos_ci_download_cache "$download_cache"
 
+export PREREQ_TIMING_LOG="$workspace/target-timings.tsv"
+: > "$PREREQ_TIMING_LOG"
 setup_start="$(date +%s)"
 make -C "$repo_root" full-setup
 echo "macOS CI timing: full-setup took $(($(date +%s) - setup_start))s"
+if [[ -s "$PREREQ_TIMING_LOG" ]]; then
+    echo "=== macOS CI per-target timings (slowest first) ==="
+    sort -rn -k1,1 "$PREREQ_TIMING_LOG" | awk -F '\t' '{ printf "  %4ds  %s\n", $1, $2 }'
+fi
 
 emacs_bin="$EMACS_PREFIX/bin/emacs"
 [[ -x "$emacs_bin" ]] || {

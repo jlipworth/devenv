@@ -182,6 +182,17 @@ if yaml is not None:
     for must_reach in (".claude_global.md", ".codex_instructions.md", "tests/nvim/run_nvim_tests.sh"):
         blocked = [pat for pat in top_excludes if fnmatch.fnmatch(must_reach, pat)]
         assert not blocked, f"layers.yml top-level exclude {blocked} shadows {must_reach}"
+
+    # Every layers/*.sh file must be referenced by at least one step in layers.yml.
+    layer_files = sorted(f"layers/{p.name}" for p in (root / "layers").glob("*.sh"))
+    assert layer_files, "no layers/*.sh files found"
+    referenced = set()
+    for step in layers_data["steps"]:
+        for cond in step.get("when", []):
+            if isinstance(cond, dict) and isinstance(cond.get("path"), dict):
+                referenced.update(cond["path"].get("include", []))
+    uncovered = [lf for lf in layer_files if lf not in referenced]
+    assert not uncovered, f"layers/*.sh files not wired into .woodpecker/layers.yml: {uncovered}"
 PY
 
 # 5. Fast-path activate_default_node resolves ~/.nvm/alias/default directly
@@ -202,15 +213,22 @@ env -u NVM_BIN -u NVM_DIR HOME="$nvm_home" GNU_DIR="$repo_root" PATH="$tmp/bin:/
         [[ "$(node)" == fast-node && "$(npm)" == fast-npm ]]
     '
 
-# 6. prereq_packages.sh supports multi-target dispatch in one shell invocation
-# and rejects unknown targets.
-multi_out="$(HOME="$tmp/home" GNU_DIR="$repo_root" PATH="$tmp/bin:/usr/bin:/bin" \
+# 6. prereq_packages.sh supports multi-target dispatch, records per-target
+# timings when PREREQ_TIMING_LOG is set, and rejects unknown targets.
+timing_log="$tmp/timings.tsv"
+multi_out="$(PREREQ_TIMING_LOG="$timing_log" HOME="$tmp/home" GNU_DIR="$repo_root" PATH="$tmp/bin:/usr/bin:/bin" \
     "$repo_root/prereq_packages.sh" install_html_css_support install_html_css_support)"
 [[ "$(printf '%s\n' "$multi_out" | grep -c 'vscode-langservers-extracted')" == 2 ]]
+[[ "$(grep -c $'\tinstall_html_css_support$' "$timing_log")" == 2 ]]
 if HOME="$tmp/home" GNU_DIR="$repo_root" PATH="$tmp/bin:/usr/bin:/bin" \
     "$repo_root/prereq_packages.sh" install_html_css_support nonexistent_fn > /dev/null 2>&1; then
     echo "multi-target dispatch unexpectedly accepted unknown target" >&2
     exit 1
 fi
+
+# 7. Shared PowerShell helper file exists and is dot-sourced by both Windows scripts.
+[[ -f "$repo_root/windows-common.ps1" ]]
+grep -q 'windows-common\.ps1' "$repo_root/setup-dev-tools.ps1"
+grep -q 'windows-common\.ps1' "$repo_root/install-windows-terminal-tooling.ps1"
 
 echo "Layer optimization and CI coverage specs passed"

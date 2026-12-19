@@ -12,6 +12,9 @@ when:
         - build_neovim.sh
         - common_utils.sh
         - prereq_packages.sh
+        - layers/system.sh
+        - layers/editor.sh
+        - layers/neovim.sh
         - versions.conf
         - makefile
         - brewfiles/Brewfile.emacs-30
@@ -51,6 +54,7 @@ steps:
           include:
             - build_emacs30.sh
             - common_utils.sh
+            - layers/editor.sh
             - versions.conf
             - brewfiles/Brewfile.emacs-30
             - .spacemacs
@@ -92,6 +96,8 @@ steps:
             - build_neovim.sh
             - common_utils.sh
             - prereq_packages.sh
+            - layers/system.sh
+            - layers/neovim.sh
             - versions.conf
             - makefile
             - brewfiles/Brewfile.neovim-build
