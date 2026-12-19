@@ -201,9 +201,12 @@ elif [[ "$OS" == "Darwin" ]]; then
     export PATH="$(brew --prefix)/bin:$(brew --prefix)/sbin:$PATH"
     ensure_macos_ci_guard_first
 
-    # Let configure find libgccjit. It is a separate Homebrew formula on
-    # current macOS rather than part of the gcc formula's library tree.
+    # Let configure find libgccjit headers and libs. It is a separate Homebrew
+    # formula on current macOS rather than part of the gcc formula's tree, and
+    # Apple Clang does not search /opt/homebrew/include by default.
     LIBGCCJIT_PREFIX="$(brew --prefix libgccjit)"
+    export CPPFLAGS="-I${LIBGCCJIT_PREFIX}/include ${CPPFLAGS:-}"
+    export CPATH="${LIBGCCJIT_PREFIX}/include${CPATH:+:$CPATH}"
     export PKG_CONFIG_PATH="${LIBGCCJIT_PREFIX}/lib/gcc/current/pkgconfig:${PKG_CONFIG_PATH:-}"
     export LIBRARY_PATH="${LIBGCCJIT_PREFIX}/lib/gcc/current:${LIBRARY_PATH:-}"
     export DYLD_FALLBACK_LIBRARY_PATH="${LIBGCCJIT_PREFIX}/lib/gcc/current:${DYLD_FALLBACK_LIBRARY_PATH:-}"
