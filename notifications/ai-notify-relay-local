@@ -70,7 +70,9 @@ script_dir="$(cd -- "$(dirname -- "$source_path")" && pwd)"
 backend="$script_dir/backends/macos-osascript.sh"
 
 b64_decode() {
-	if base64 --help 2>&1 | grep -q -- '-D'; then
+	local b64_help
+	b64_help="$(base64 --help 2>&1 || true)"
+	if grep -q -- '-D' <<< "$b64_help"; then
 		printf '%s' "$1" | base64 -D 2>/dev/null || true
 	else
 		printf '%s' "$1" | base64 -d 2>/dev/null || true

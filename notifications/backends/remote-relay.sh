@@ -27,7 +27,9 @@ if [[ -z "$relay_tcp" && ! -S "$socket_path" ]]; then
 fi
 
 b64() {
-    if base64 --help 2>&1 | grep -q -- '-w'; then
+    local b64_help
+    b64_help="$(base64 --help 2>&1 || true)"
+    if grep -q -- '-w' <<< "$b64_help"; then
         printf '%s' "$1" | base64 -w 0
     else
         printf '%s' "$1" | base64 | tr -d '\n'

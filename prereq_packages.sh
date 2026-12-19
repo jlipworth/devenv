@@ -826,11 +826,14 @@ install_r_support() {
             fi
         fi
 
-        # Create user library, install languageserver in parallel if missing, and
-        # verify it actually loads (install.packages() only warns on build errors).
+        # Create user library, register it on .libPaths() for this session (R
+        # omits R_LIBS_USER from .libPaths() when the dir did not exist at
+        # startup), install languageserver in parallel if missing, and verify it
+        # actually loads (install.packages() only warns on build errors).
         if MAKEFLAGS="${MAKEFLAGS:-"-j${make_jobs}"}" Rscript -e "
             lib <- Sys.getenv('R_LIBS_USER')
             dir.create(lib, showWarnings = FALSE, recursive = TRUE)
+            .libPaths(unique(c(lib, .libPaths())))
             if (!requireNamespace('languageserver', quietly = TRUE)) {
                 install.packages('languageserver', repos = ${r_repos}, lib = lib, Ncpus = ${r_ncpus}L)
             }

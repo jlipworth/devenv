@@ -56,8 +56,9 @@ if "$guard" upgrade present; then
 fi
 grep -q 'blocked mutating Homebrew command' "$tmp/guard.log"
 
-"$repo_root/ci/macos-full-setup.sh" --help | grep -q -- '--preflight'
-"$repo_root/ci/macos-full-setup.sh" --help | grep -q -- '--provision'
+macos_help="$("$repo_root/ci/macos-full-setup.sh" --help)"
+grep -q -- '--preflight' <<< "$macos_help"
+grep -q -- '--provision' <<< "$macos_help"
 grep -q 'platform: darwin/arm64' "$repo_root/.woodpecker/macos.yml"
 grep -q 'backend: local' "$repo_root/.woodpecker/macos.yml"
 python3 "$repo_root/ci/validate-macos-pipeline.py" \
@@ -135,7 +136,6 @@ if grep -Eq '(^|[[:space:]])tac([[:space:]]|$)' "$repo_root/prereq_packages.sh";
     echo "prereq_packages.sh must not require GNU tac on macOS" >&2
     exit 1
 fi
-
 
 # The native runner must never take pull-request (fork) code.
 bad_pipeline="$tmp/macos-pr.yml"
