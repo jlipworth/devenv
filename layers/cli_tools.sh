@@ -37,9 +37,8 @@ install_starship() {
     # Symlink starship config from repo
     log "Setting up Starship config..."
     mkdir -p "$HOME/.config"
-    if install_dotfile_link "$GNU_DIR/starship.toml" "$HOME/.config/starship.toml"; then
-        log "Symlinked Starship config."
-    fi
+    install_dotfile_link "$GNU_DIR/starship.toml" "$HOME/.config/starship.toml" || return 1
+    log "Symlinked Starship config."
 
     # Add starship init to shell RC (should be near end of file)
     if is_installed "starship"; then
@@ -104,9 +103,8 @@ install_syntax_highlighting() {
 
         # Symlink blesh config (.blerc) for keybinding and cursor overrides
         if [[ -f "$GNU_DIR/.blerc" ]]; then
-            if install_dotfile_link "$GNU_DIR/.blerc" "$HOME/.blerc"; then
-                log "Symlinked blesh config (.blerc)."
-            fi
+            install_dotfile_link "$GNU_DIR/.blerc" "$HOME/.blerc" || return 1
+            log "Symlinked blesh config (.blerc)."
         fi
     fi
 

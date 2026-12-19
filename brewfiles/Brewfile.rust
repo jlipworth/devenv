@@ -1,0 +1,6 @@
+# Rust layer - prebuilt Cargo extensions (avoids compiling cargo-edit and
+# cargo-outdated + OpenSSL from source on Homebrew-equipped machines/runners)
+# Install: brew bundle --file=brewfiles/Brewfile.rust
+
+brew "cargo-edit"
+brew "cargo-outdated"

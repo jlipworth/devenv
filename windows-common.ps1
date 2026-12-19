@@ -227,7 +227,7 @@ function Invoke-WingetInstall {
         $wingetArgs += @("--scope", "user")
     }
 
-    & winget @wingetArgs
+    & winget @wingetArgs | Out-Host
     return ($LASTEXITCODE -eq 0)
 }
 

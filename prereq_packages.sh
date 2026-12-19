@@ -19,33 +19,37 @@ unset _layer_file _PREREQ_LAYERS_DIR
 
 install_all() {
     log "Installing all dependencies..."
-    install_editor_prereqs
-    setup_wsl_config
-    install_homebrew
-    install_nodejs
-    install_git_credential
-    install_askpass
-    install_cli_tools
-    install_git_prereqs
-    install_shell_prereqs
-    install_markdown_support
-    install_yaml_support
-    install_vimscript_lsp
-    install_elisp_support
-    install_latex_tools
-    install_python_prereqs
-    install_r_support
-    install_c_cpp_prereqs
-    install_sql_tools
-    install_js_tools
-    install_html_css_support
-    install_docker_support
-    install_kubernetes_support
-    install_ocaml_support
-    install_terraform_support
-    install_rust_support
-    install_swift_support
-    install_ai_tools
+    local fn
+    for fn in \
+        install_editor_prereqs \
+        setup_wsl_config \
+        install_homebrew \
+        install_nodejs \
+        install_git_credential \
+        install_askpass \
+        install_cli_tools \
+        install_git_prereqs \
+        install_shell_prereqs \
+        install_markdown_support \
+        install_yaml_support \
+        install_vimscript_lsp \
+        install_elisp_support \
+        install_latex_tools \
+        install_python_prereqs \
+        install_r_support \
+        install_c_cpp_prereqs \
+        install_sql_tools \
+        install_js_tools \
+        install_html_css_support \
+        install_docker_support \
+        install_kubernetes_support \
+        install_ocaml_support \
+        install_terraform_support \
+        install_rust_support \
+        install_swift_support \
+        install_ai_tools; do
+        "$fn" || return $?
+    done
 }
 
 # Main function to call specific layer(s) based on input.

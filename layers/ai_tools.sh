@@ -478,9 +478,8 @@ install_ai_tools() {
     log "Setting up Claude Code config..."
     mkdir -p "$HOME/.claude"
     if [[ -f "$GNU_DIR/.claude_global.md" ]]; then
-        if install_dotfile_link "$GNU_DIR/.claude_global.md" "$HOME/.claude/CLAUDE.md"; then
-            log "Symlinked Claude Code global instructions (CLAUDE.md)."
-        fi
+        install_dotfile_link "$GNU_DIR/.claude_global.md" "$HOME/.claude/CLAUDE.md" || return 1
+        log "Symlinked Claude Code global instructions (CLAUDE.md)."
     else
         log "Claude global config not found at $GNU_DIR/.claude_global.md" "WARNING"
     fi
@@ -514,9 +513,8 @@ install_ai_tools() {
         python3 "$GNU_DIR/bin/claude-settings-defaults" || log "Could not apply managed Claude Code settings." "WARNING"
     fi
     if [[ -f "$GNU_DIR/.claude_statusline.sh" ]]; then
-        if install_dotfile_link "$GNU_DIR/.claude_statusline.sh" "$HOME/.claude/statusline-command.sh"; then
-            log "Symlinked Claude Code statusline script."
-        fi
+        install_dotfile_link "$GNU_DIR/.claude_statusline.sh" "$HOME/.claude/statusline-command.sh" || return 1
+        log "Symlinked Claude Code statusline script."
     else
         log "Claude statusline script not found at $GNU_DIR/.claude_statusline.sh" "WARNING"
     fi
@@ -585,9 +583,8 @@ PY
     log "Setting up OpenCode config..."
     mkdir -p "$HOME/.config/opencode"
     if [[ -f "$GNU_DIR/.opencode.json" ]]; then
-        if install_dotfile_link "$GNU_DIR/.opencode.json" "$HOME/.config/opencode/opencode.json"; then
-            log "Symlinked OpenCode config (vim mode enabled)."
-        fi
+        install_dotfile_link "$GNU_DIR/.opencode.json" "$HOME/.config/opencode/opencode.json" || return 1
+        log "Symlinked OpenCode config (vim mode enabled)."
     else
         log "OpenCode config not found at $GNU_DIR/.opencode.json" "WARNING"
     fi

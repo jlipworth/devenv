@@ -147,7 +147,6 @@ fi
 # (exact target match, not substring), and avoid top-level excludes that shadow
 # step-level includes.
 python3 - "$repo_root" << 'PY'
-import fnmatch
 import re
 import sys
 from pathlib import Path
@@ -179,8 +178,27 @@ if yaml is not None:
     for cond in layers_data.get("when", []):
         if isinstance(cond, dict) and isinstance(cond.get("path"), dict):
             top_excludes.extend(cond["path"].get("exclude", []))
+    def glob_matches(path_str: str, pattern: str) -> bool:
+        # Path-segment-aware glob: `*` does not cross `/`, `**` crosses `/`.
+        parts = []
+        i = 0
+        while i < len(pattern):
+            if pattern[i : i + 2] == "**":
+                parts.append(".*")
+                i += 2
+            elif pattern[i] == "*":
+                parts.append("[^/]*")
+                i += 1
+            elif pattern[i] == "?":
+                parts.append("[^/]")
+                i += 1
+            else:
+                parts.append(re.escape(pattern[i]))
+                i += 1
+        return re.fullmatch("".join(parts), path_str) is not None
+
     for must_reach in (".claude_global.md", ".codex_instructions.md", "tests/nvim/run_nvim_tests.sh"):
-        blocked = [pat for pat in top_excludes if fnmatch.fnmatch(must_reach, pat)]
+        blocked = [pat for pat in top_excludes if glob_matches(must_reach, pat)]
         assert not blocked, f"layers.yml top-level exclude {blocked} shadows {must_reach}"
 
     # Every layers/*.sh file must be referenced by at least one step in layers.yml.

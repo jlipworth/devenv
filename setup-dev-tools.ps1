@@ -17,14 +17,23 @@ $psmuxVersion = $null
 
 # Load shared Windows PowerShell helpers (dot-sourced so caller preferences
 # like $ErrorActionPreference = "Stop" apply identically on PS 5.1 and PS 7+).
-# When run standalone outside a repo checkout, fetch windows-common.ps1 once.
+# When run standalone outside a repo checkout, fetch windows-common.ps1 into a
+# unique temporary directory and remove it immediately after dot-sourcing.
 $windowsCommonScript = if ($PSScriptRoot) { Join-Path $PSScriptRoot "windows-common.ps1" } else { $null }
-if ((-not $windowsCommonScript) -or (-not (Test-Path $windowsCommonScript))) {
-    $windowsCommonScript = Join-Path $env:TEMP "gnu-files-windows-common.ps1"
-    $windowsCommonUrl = "https://raw.githubusercontent.com/jlipworth/devenv/$GnuFilesBootstrapBranch/windows-common.ps1"
-    Invoke-WebRequest -Uri $windowsCommonUrl -OutFile $windowsCommonScript
+if ($windowsCommonScript -and (Test-Path $windowsCommonScript)) {
+    . $windowsCommonScript
+} else {
+    $windowsCommonTempDir = Join-Path $env:TEMP ("gnu-files-ps-" + [Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $windowsCommonTempDir -Force | Out-Null
+    try {
+        $windowsCommonTempScript = Join-Path $windowsCommonTempDir "windows-common.ps1"
+        $windowsCommonUrl = "https://raw.githubusercontent.com/jlipworth/devenv/$GnuFilesBootstrapBranch/windows-common.ps1"
+        Invoke-WebRequest -Uri $windowsCommonUrl -OutFile $windowsCommonTempScript
+        . $windowsCommonTempScript
+    } finally {
+        Remove-Item -Path $windowsCommonTempDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
-. $windowsCommonScript
 
 function Remove-UserPathMatches {
     param([Parameter(Mandatory = $true)][string[]]$Patterns)
@@ -180,14 +189,15 @@ function Test-GnuFilesCheckoutValid {
         return $false
     }
 
+    # Validate markers that already existed before the windows-common.ps1 split
+    # so existing checkouts are updated in place instead of moved aside.
     $requiredPaths = @(
         ".git",
         ".psmux.conf",
         "alacritty.windows.toml",
         "install-windows-terminal-tooling.ps1",
         "nvim",
-        "versions.conf",
-        "windows-common.ps1"
+        "versions.conf"
     )
 
     foreach ($requiredPath in $requiredPaths) {

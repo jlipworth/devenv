@@ -117,9 +117,9 @@ install_neovim_package() {
 
         if [[ "$OS" == "Darwin" ]]; then
             # macOS: download tarball into a unique temp directory, extract and
-            # verify before replacing any existing installation.
+            # verify runnable version before replacing any existing installation.
             local nvim_url="https://github.com/neovim/neovim/releases/download/v${neovim_version}/nvim-macos-${arch}.tar.gz"
-            local macos_tmp macos_tar macos_stage nvim_extract_dir nvim_backup
+            local macos_tmp macos_tar macos_stage staged_version nvim_extract_dir nvim_backup
             macos_tmp="$(mktemp -d "${TMPDIR:-/tmp}/nvim-macos.XXXXXX")" || {
                 log "Failed to create temporary directory for macOS Neovim download." "ERROR"
                 return 1
@@ -128,27 +128,37 @@ install_neovim_package() {
             macos_stage="$macos_tmp/stage"
             mkdir -p "$macos_stage"
             if ! curl -fsSL "$nvim_url" -o "$macos_tar" ||
-                ! tar -xzf "$macos_tar" -C "$macos_stage" --strip-components=1 ||
-                ! "$macos_stage/bin/nvim" --version > /dev/null 2>&1; then
+                ! tar -xzf "$macos_tar" -C "$macos_stage" --strip-components=1; then
                 rm -rf "$macos_tmp"
-                log "Failed to download or verify Neovim for macOS." "ERROR"
+                log "Failed to download or extract Neovim for macOS." "ERROR"
+                return 1
+            fi
+            staged_version="$(extract_neovim_version "$macos_stage/bin/nvim" || true)"
+            if [[ -z "$staged_version" ]] || neovim_version_lt "$staged_version" "$minimum_neovim_version"; then
+                rm -rf "$macos_tmp"
+                log "Staged macOS Neovim failed version check (got '${staged_version:-none}', need >= $minimum_neovim_version)." "ERROR"
                 return 1
             fi
             nvim_extract_dir="$HOME/.local/share/nvim-macos"
             nvim_backup="${nvim_extract_dir}.previous.$$"
-            mkdir -p "$HOME/.local/share"
+            mkdir -p "$HOME/.local/share" "$(dirname "$nvim_dest")"
             rm -rf "$nvim_backup"
             if [[ -e "$nvim_extract_dir" ]]; then
-                mv "$nvim_extract_dir" "$nvim_backup"
+                if ! mv "$nvim_extract_dir" "$nvim_backup"; then
+                    rm -rf "$macos_tmp"
+                    log "Failed to back up existing $nvim_extract_dir." "ERROR"
+                    return 1
+                fi
             fi
-            if ! mv "$macos_stage" "$nvim_extract_dir"; then
+            if ! mv "$macos_stage" "$nvim_extract_dir" ||
+                ! ln -sf "$nvim_extract_dir/bin/nvim" "$nvim_dest"; then
+                rm -rf "$nvim_extract_dir"
                 [[ ! -e "$nvim_backup" ]] || mv "$nvim_backup" "$nvim_extract_dir"
                 rm -rf "$macos_tmp"
-                log "Failed to replace $nvim_extract_dir." "ERROR"
+                log "Failed to publish $nvim_extract_dir or launcher $nvim_dest." "ERROR"
                 return 1
             fi
             rm -rf "$nvim_backup" "$macos_tmp"
-            ln -sf "$nvim_extract_dir/bin/nvim" "$nvim_dest"
         else
             local nvim_url="https://github.com/neovim/neovim/releases/download/v${neovim_version}/nvim-linux-${arch}.appimage"
             install_neovim_appimage "$nvim_url" "$nvim_dest" "$arch" || return 1

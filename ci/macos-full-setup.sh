@@ -135,6 +135,12 @@ download_cache="${MACOS_CI_DOWNLOAD_CACHE:-$HOME/Library/Caches/gnu-files-ci/dow
 export HOMEBREW_CACHE="${HOMEBREW_CACHE:-$HOME/Library/Caches/Homebrew}"
 
 export HOME="$ci_home"
+export XDG_CONFIG_HOME="$HOME/.config"
+export XDG_DATA_HOME="$HOME/.local/share"
+export XDG_CACHE_HOME="$HOME/.cache"
+export XDG_STATE_HOME="$HOME/.local/state"
+unset HOMEBREW_XDG_CONFIG_HOME
+mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
 export GNU_DIR="$repo_root"
 export EMACS_PREFIX="$HOME/.local/emacs"
 export EMACS_APP_DIR="$HOME/Applications"

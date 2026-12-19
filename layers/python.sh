@@ -89,10 +89,18 @@ install_python_env() {
 
     # Install global tools via uv
     log "Installing global Python tools via uv..."
-    command -v ipython > /dev/null 2>&1 ||
-        uv tool install ipython --with ipykernel || log "Failed to install ipython." "WARNING"
-    command -v jupyter-lab > /dev/null 2>&1 ||
-        uv tool install jupyterlab || log "Failed to install jupyterlab." "WARNING"
+    if ! command -v ipython > /dev/null 2>&1; then
+        if ! uv tool install ipython --with ipykernel; then
+            log "Failed to install ipython." "ERROR"
+            return 1
+        fi
+    fi
+    if ! command -v jupyter-lab > /dev/null 2>&1; then
+        if ! uv tool install jupyterlab; then
+            log "Failed to install jupyterlab." "ERROR"
+            return 1
+        fi
+    fi
 
     log "Python environment setup complete." "SUCCESS"
 }

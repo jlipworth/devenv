@@ -55,7 +55,7 @@ when:
     cron: weekly
 
 variables:
-  - &ci_image "jlipworth/gnu-files-ci:2026.10.06"
+  - &ci_image "jlipworth/gnu-files-ci:2026.12.19"
   - &layer_env
     CI: "true"
     DEBIAN_FRONTEND: noninteractive
@@ -336,6 +336,7 @@ steps:
             - makefile
             - versions.conf
             - .woodpecker/layers.yml
+            - brewfiles/Brewfile.rust
       - event: [manual, cron]
     commands:
       - make rust
