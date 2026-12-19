@@ -86,6 +86,19 @@ if grep -q '^brew install ' "$RUST_TEST_LOG"; then
     exit 1
 fi
 
+# 3b. Keg-only Homebrew rustup (not in PATH) must not skip installing rustup.
+keg_bin="$tmp/keg-only-bin"
+mkdir -p "$keg_bin"
+cp "$tmp/bin/uname" "$tmp/bin/brew" "$tmp/bin/curl" "$keg_bin/"
+export RUST_TEST_LOG="$tmp/keg-only.log"
+: > "$RUST_TEST_LOG"
+if RUST_TEST_BREW_EXIT=0 HOME="$tmp/home-keg" GNU_DIR="$repo_root" PATH="$keg_bin:/usr/bin:/bin" \
+    "$repo_root/prereq_packages.sh" install_rust_support > "$tmp/output-keg" 2>&1; then
+    printf 'missing rustup in PATH should have attempted sh.rustup.rs download and failed\n' >&2
+    exit 1
+fi
+grep -Fq 'Installing rustup (Rust toolchain manager)...' "$tmp/output-keg"
+
 # 4. A failed compiler/component install must not continue into extensions.
 for step in 'install stable' 'default stable' 'component add rust-analyzer rustfmt clippy'; do
     export RUST_TEST_LOG="$tmp/rustup-failure.log"

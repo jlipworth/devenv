@@ -1122,8 +1122,14 @@ install_rust_support() {
 
     local CARGO_BIN_DIR="$HOME/.cargo/bin"
 
-    # Install rustup (Rust toolchain manager)
-    if ! is_installed "rustup"; then
+    # Ensure cargo/rustup bin dir is in PATH before checking availability.
+    export PATH="$CARGO_BIN_DIR:$PATH"
+
+    # Install rustup (Rust toolchain manager).
+    # Check PATH directly rather than `is_installed`, because Homebrew's
+    # keg-only `rustup` formula satisfies `brew list --versions rustup` without
+    # putting `rustup` on PATH.
+    if ! command -v rustup > /dev/null 2>&1; then
         log "Installing rustup (Rust toolchain manager)..."
         # Download first instead of piping into sh: a failed curl in a pipe
         # still lets sh exit 0 on empty input, which reported success and
@@ -1148,11 +1154,8 @@ install_rust_support() {
         log "rustup is already installed."
     fi
 
-    # Ensure cargo is in PATH for current session
-    export PATH="$CARGO_BIN_DIR:$PATH"
-
     # Install stable Rust toolchain and essential components in one component call
-    if is_installed "rustup"; then
+    if command -v rustup > /dev/null 2>&1; then
         log "Ensuring Rust stable toolchain and components..."
         rustup install stable || return 1
         rustup default stable || return 1
@@ -1164,7 +1167,7 @@ install_rust_support() {
     fi
 
     # Ensure cargo is available
-    if ! is_installed "cargo"; then
+    if ! command -v cargo > /dev/null 2>&1; then
         log "Cargo not found after rustup installation. Please restart your shell." "WARNING"
         return 1
     fi
