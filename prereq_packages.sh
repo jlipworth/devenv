@@ -1971,7 +1971,8 @@ install_codex_cli_native() {
 
     # Migrate older setups to one user-facing Codex installation. The copy
     # embedded in ChatGPT.app is app-owned and intentionally left untouched.
-    if [[ "$OS" == "Darwin" ]] && command -v brew &> /dev/null && brew list --cask codex &> /dev/null; then
+    # Never mutate host Homebrew in read-only macOS CI.
+    if [[ "$OS" == "Darwin" && "${MACOS_CI:-false}" != "true" ]] && command -v brew &> /dev/null && brew list --cask codex &> /dev/null; then
         log "Removing the redundant Homebrew Codex cask; standalone Codex owns ~/.local/bin/codex..."
         brew uninstall --cask codex || log "Failed to remove the redundant Codex cask." "WARNING"
     fi
