@@ -210,14 +210,22 @@ install_nodejs() {
         [[ -n "${saved_NPM_CONFIG_PREFIX}" ]] && export NPM_CONFIG_PREFIX="$saved_NPM_CONFIG_PREFIX"
     }
 
-    # Install nvm if not present
-    if [[ ! -d "$NVM_DIR" ]]; then
+    # Install nvm if not present. Create $NVM_DIR beforehand because nvm's
+    # install.sh rejects a non-existent NVM_DIR=$HOME/.nvm whenever
+    # XDG_CONFIG_HOME is set (since its default dir switches to $XDG_CONFIG_HOME/nvm).
+    if [[ ! -s "$NVM_DIR/nvm.sh" ]]; then
         log "Installing nvm..."
-        curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash || {
+        mkdir -p "$NVM_DIR"
+        local nvm_installer
+        nvm_installer="$(mktemp "${TMPDIR:-/tmp}/nvm-install.XXXXXX")"
+        if ! curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh -o "$nvm_installer" ||
+            ! bash "$nvm_installer"; then
+            rm -f "$nvm_installer"
             _restore_npm_prefix
             log "Failed to install nvm." "ERROR"
             return 1
-        }
+        fi
+        rm -f "$nvm_installer"
     else
         log "nvm is already installed at $NVM_DIR"
     fi
