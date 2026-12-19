@@ -147,4 +147,81 @@ if python3 "$repo_root/ci/validate-macos-pipeline.py" "$bad_pipeline" \
     exit 1
 fi
 
+# Read-only fallback when Homebrew 5+ cannot write /opt/homebrew/var/homebrew/locks.
+mock_prefix="$tmp/mock-homebrew"
+mkdir -p "$mock_prefix/Cellar/pkgconf/2.5.1" "$mock_prefix/Cellar/bun/1.4.0" \
+    "$mock_prefix/Cellar/tree-sitter/0.25.0" "$mock_prefix/Caskroom/skim/1.7" \
+    "$mock_prefix/opt"
+ln -s "../Cellar/pkgconf/2.5.1" "$mock_prefix/opt/pkg-config"
+cat > "$mock_prefix/Cellar/bun/1.4.0/INSTALL_RECEIPT.json" << 'EOF'
+{"source": {"tap": "oven-sh/bun"}}
+EOF
+
+cat > "$tmp/brew-locked" << EOF
+#!/usr/bin/env bash
+case "\$1" in
+    --prefix) printf '%s\n' "$mock_prefix" ;;
+    tap) printf 'oven-sh/bun\n' ;;
+    list)
+        if [[ "\$#" -eq 2 && "\$2" == "--formula" ]]; then
+            printf 'bun\npkgconf\ntree-sitter\n'
+        elif [[ "\$#" -eq 2 && "\$2" == "--cask" ]]; then
+            printf 'skim\n'
+        else
+            printf 'Error: Permission denied @ rb_sysopen - /opt/homebrew/var/homebrew/locks/packages.jws.json.download.lock\n' >&2
+            exit 1
+        fi
+        ;;
+    bundle | trust)
+        printf 'Error: Permission denied @ rb_sysopen - /opt/homebrew/var/homebrew/locks/packages.jws.json.download.lock\n' >&2
+        exit 1
+        ;;
+    *) exit 0 ;;
+esac
+EOF
+chmod +x "$tmp/brew-locked"
+
+cat > "$tmp/Brewfile.ok" << 'EOF'
+tap "oven-sh/bun"
+brew "oven-sh/bun/bun"
+brew "pkg-config"
+brew "tree-sitter"
+brew "gtk+3" if OS.linux?
+cask "skim" if OS.mac?
+EOF
+cat > "$tmp/Brewfile.missing" << 'EOF'
+brew "not-installed-formula"
+EOF
+
+: > "$tmp/locked.log"
+MACOS_CI_REAL_BREW="$tmp/brew-locked" MACOS_CI_GUARD_LOG="$tmp/locked.log" \
+    "$guard" bundle --file="$tmp/Brewfile.ok"
+[[ ! -s "$tmp/locked.log" ]]
+
+if MACOS_CI_REAL_BREW="$tmp/brew-locked" MACOS_CI_GUARD_LOG="$tmp/locked.log" \
+    "$guard" bundle --file="$tmp/Brewfile.missing" 2> /dev/null; then
+    echo "locked fallback must still fail on missing Brewfile dependency" >&2
+    exit 1
+fi
+grep -q 'missing dependency from: brew bundle' "$tmp/locked.log"
+
+: > "$tmp/locked.log"
+MACOS_CI_REAL_BREW="$tmp/brew-locked" MACOS_CI_GUARD_LOG="$tmp/locked.log" \
+    "$guard" install pkg-config oven-sh/bun/bun > /dev/null
+MACOS_CI_REAL_BREW="$tmp/brew-locked" MACOS_CI_GUARD_LOG="$tmp/locked.log" \
+    "$guard" install --cask skim > /dev/null
+MACOS_CI_REAL_BREW="$tmp/brew-locked" MACOS_CI_GUARD_LOG="$tmp/locked.log" \
+    "$guard" trust --formula oven-sh/bun/bun
+ts_ver="$(MACOS_CI_REAL_BREW="$tmp/brew-locked" MACOS_CI_GUARD_LOG="$tmp/locked.log" \
+    "$guard" list --versions tree-sitter)"
+[[ "$ts_ver" == "tree-sitter 0.25.0" ]]
+MACOS_CI_REAL_BREW="$tmp/brew-locked" MACOS_CI_GUARD_LOG="$tmp/locked.log" \
+    "$guard" list --cask skim > /dev/null
+if MACOS_CI_REAL_BREW="$tmp/brew-locked" MACOS_CI_GUARD_LOG="$tmp/locked.log" \
+    "$guard" list --cask nonexistent > /dev/null; then
+    echo "locked fallback must fail for missing cask" >&2
+    exit 1
+fi
+[[ ! -s "$tmp/locked.log" ]]
+
 echo "macOS CI guard tests passed"

@@ -65,11 +65,25 @@ fi
 
 # --no-upgrade: only presence matters here. Plain `bundle check` also fails on
 # any formula with a newer release, or one whose tap the ci user never trusted.
+# When the ci user's API cache is cold and /opt/homebrew/var/homebrew/locks is
+# owned by the Homebrew admin, fall back to pure read-only Cellar/Caskroom checks.
 for brewfile in "${brewfiles[@]}"; do
-    if ! "$real_brew" bundle check --no-upgrade --file="$brewfile" > /dev/null; then
+    check_err="$(mktemp "${TMPDIR:-/tmp}/brew-check.XXXXXX")"
+    if ! "$real_brew" bundle check --no-upgrade --file="$brewfile" > /dev/null 2> "$check_err"; then
+        if grep -q 'Permission denied.*/locks/' "$check_err"; then
+            rm -f "$check_err"
+            if python3 "$repo_root/ci/macos-brewfile-check.py" "$real_brew" "${brewfiles[@]}"; then
+                break
+            fi
+            echo "runner provisioning is incomplete (read-only Brewfile check failed)" >&2
+            exit 69
+        fi
+        cat "$check_err" >&2
+        rm -f "$check_err"
         echo "runner provisioning is incomplete for $brewfile" >&2
         exit 69
     fi
+    rm -f "$check_err"
 done
 
 if [[ "$mode" != "run" ]]; then
@@ -115,9 +129,10 @@ mkdir -p "$guard_bin" "$ci_home" "$ci_home/Library/Fonts"
 ln -s "$repo_root/ci/macos-brew-readonly" "$guard_bin/brew"
 ln -s "$repo_root/ci/macos-sudo-deny" "$guard_bin/sudo"
 
-# Capture the runner's cache location before switching to the disposable HOME.
+# Capture the runner's cache locations before switching to the disposable HOME.
 # Only download stores survive; installed tools and build trees remain fresh.
 download_cache="${MACOS_CI_DOWNLOAD_CACHE:-$HOME/Library/Caches/gnu-files-ci/downloads-v1}"
+export HOMEBREW_CACHE="${HOMEBREW_CACHE:-$HOME/Library/Caches/Homebrew}"
 
 export HOME="$ci_home"
 export GNU_DIR="$repo_root"

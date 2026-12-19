@@ -5,10 +5,16 @@ set -euo pipefail
 
 real_brew="${MACOS_CI_REAL_BREW:?MACOS_CI_REAL_BREW is required}"
 log_file="${MACOS_CI_GUARD_LOG:?MACOS_CI_GUARD_LOG is required}"
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+brewfile_helper="$script_dir/macos-brewfile-check.py"
 
 note_failure() {
     printf '%s\n' "$*" >> "$log_file"
     printf 'macOS CI Homebrew guard: %s\n' "$*" >&2
+}
+
+is_lock_permission_error() {
+    grep -q 'Permission denied.*/locks/' "$1"
 }
 
 command_name="${1:-}"
@@ -22,23 +28,41 @@ case "$command_name" in
         # is still provisioned; upgrading it is the runner's job.
         args=("$@")
         filtered=()
+        brewfile_path=""
         skip_next=false
-        for arg in "${args[@]}"; do
+        for arg in "${args[@]+"${args[@]}"}"; do
             if [[ "$skip_next" == true ]]; then
                 filtered+=("$arg")
+                brewfile_path="$arg"
                 skip_next=false
                 continue
             fi
             case "$arg" in
                 check) ;;
-                --file) filtered+=("$arg"); skip_next=true ;;
-                --file=*) filtered+=("$arg") ;;
+                --file)
+                    filtered+=("$arg")
+                    skip_next=true
+                    ;;
+                --file=*)
+                    filtered+=("$arg")
+                    brewfile_path="${arg#--file=}"
+                    ;;
                 *) filtered+=("$arg") ;;
             esac
         done
-        if ! "$real_brew" bundle check --no-upgrade "${filtered[@]}"; then
-            note_failure "missing dependency from: brew bundle ${filtered[*]}"
-            exit 69
+        check_err="$(mktemp "${TMPDIR:-/tmp}/brew-guard.XXXXXX")"
+        if ! "$real_brew" bundle check --no-upgrade "${filtered[@]+"${filtered[@]}"}" 2> "$check_err"; then
+            if [[ -n "$brewfile_path" ]] && is_lock_permission_error "$check_err" &&
+                python3 "$brewfile_helper" "$real_brew" "$brewfile_path"; then
+                rm -f "$check_err"
+            else
+                cat "$check_err" >&2
+                rm -f "$check_err"
+                note_failure "missing dependency from: brew bundle ${filtered[*]:-}"
+                exit 69
+            fi
+        else
+            rm -f "$check_err"
         fi
         ;;
     install)
@@ -51,15 +75,70 @@ case "$command_name" in
                 *) packages+=("$arg") ;;
             esac
         done
-        for package in "${packages[@]}"; do
-            list_args=(list --versions)
-            [[ "$cask" == true ]] && list_args=(list --cask --versions)
-            if ! "$real_brew" "${list_args[@]}" "$package" >/dev/null 2>&1; then
+        list_args=(list --versions)
+        fallback_flags=(--formula)
+        if [[ "$cask" == true ]]; then
+            list_args=(list --cask --versions)
+            fallback_flags=(--cask)
+        fi
+        for package in "${packages[@]+"${packages[@]}"}"; do
+            check_err="$(mktemp "${TMPDIR:-/tmp}/brew-guard.XXXXXX")"
+            if ! "$real_brew" "${list_args[@]}" "$package" > /dev/null 2> "$check_err"; then
+                if is_lock_permission_error "$check_err" &&
+                    python3 "$brewfile_helper" --list "${fallback_flags[@]}" "$real_brew" "$package" > /dev/null 2>&1; then
+                    rm -f "$check_err"
+                    continue
+                fi
+                rm -f "$check_err"
                 note_failure "missing preinstalled Homebrew package: $package"
                 exit 69
             fi
+            rm -f "$check_err"
         done
         printf 'macOS CI Homebrew guard: dependencies already installed: %s\n' "${packages[*]:-(none)}"
+        ;;
+    list)
+        check_err="$(mktemp "${TMPDIR:-/tmp}/brew-guard.XXXXXX")"
+        if "$real_brew" list "$@" 2> "$check_err"; then
+            rm -f "$check_err"
+            exit 0
+        fi
+        status=$?
+        if is_lock_permission_error "$check_err"; then
+            rm -f "$check_err"
+            list_flags=()
+            list_pkgs=()
+            for arg in "$@"; do
+                case "$arg" in
+                    --cask | --casks | --formula | --formulae | --versions)
+                        list_flags+=("$arg")
+                        ;;
+                    -*) ;;
+                    *) list_pkgs+=("$arg") ;;
+                esac
+            done
+            if [[ ${#list_pkgs[@]} -gt 0 ]]; then
+                exec python3 "$brewfile_helper" --list "${list_flags[@]+"${list_flags[@]}"}" "$real_brew" "${list_pkgs[@]}"
+            fi
+        fi
+        cat "$check_err" >&2
+        rm -f "$check_err"
+        exit "$status"
+        ;;
+    trust)
+        check_err="$(mktemp "${TMPDIR:-/tmp}/brew-guard.XXXXXX")"
+        if "$real_brew" trust "$@" 2> "$check_err"; then
+            rm -f "$check_err"
+            exit 0
+        fi
+        status=$?
+        if is_lock_permission_error "$check_err"; then
+            rm -f "$check_err"
+            exit 0
+        fi
+        cat "$check_err" >&2
+        rm -f "$check_err"
+        exit "$status"
         ;;
     tap)
         if [[ $# -eq 0 ]]; then
@@ -81,8 +160,8 @@ case "$command_name" in
         exec "$real_brew"
         ;;
     *)
-        # Queries used by the setup scripts (`--prefix`, `list`, `shellenv`,
-        # `config`, `outdated`, etc.) are delegated unchanged.
+        # Queries used by the setup scripts (`--prefix`, `shellenv`, `config`,
+        # `outdated`, etc.) are delegated unchanged.
         exec "$real_brew" "$command_name" "$@"
         ;;
 esac
