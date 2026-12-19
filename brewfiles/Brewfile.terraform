@@ -2,4 +2,4 @@
 # Install: brew bundle --file=brewfiles/Brewfile.terraform
 
 brew "awscli"
-brew "vultr"
+brew "vultr-cli"
