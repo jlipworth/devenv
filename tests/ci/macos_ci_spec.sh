@@ -194,13 +194,18 @@ cat > "$tmp/Brewfile.missing" << 'EOF'
 brew "not-installed-formula"
 EOF
 
+# Exercise the guard through a symlink (matching ci/macos-full-setup.sh's guard-bin/brew).
+mkdir -p "$tmp/guard-bin"
+ln -s "$guard" "$tmp/guard-bin/brew"
+guard_link="$tmp/guard-bin/brew"
+
 : > "$tmp/locked.log"
 MACOS_CI_REAL_BREW="$tmp/brew-locked" MACOS_CI_GUARD_LOG="$tmp/locked.log" \
-    "$guard" bundle --file="$tmp/Brewfile.ok"
+    "$guard_link" bundle --file="$tmp/Brewfile.ok"
 [[ ! -s "$tmp/locked.log" ]]
 
 if MACOS_CI_REAL_BREW="$tmp/brew-locked" MACOS_CI_GUARD_LOG="$tmp/locked.log" \
-    "$guard" bundle --file="$tmp/Brewfile.missing" 2> /dev/null; then
+    "$guard_link" bundle --file="$tmp/Brewfile.missing" 2> /dev/null; then
     echo "locked fallback must still fail on missing Brewfile dependency" >&2
     exit 1
 fi
@@ -208,18 +213,18 @@ grep -q 'missing dependency from: brew bundle' "$tmp/locked.log"
 
 : > "$tmp/locked.log"
 MACOS_CI_REAL_BREW="$tmp/brew-locked" MACOS_CI_GUARD_LOG="$tmp/locked.log" \
-    "$guard" install pkg-config oven-sh/bun/bun > /dev/null
+    "$guard_link" install pkg-config oven-sh/bun/bun > /dev/null
 MACOS_CI_REAL_BREW="$tmp/brew-locked" MACOS_CI_GUARD_LOG="$tmp/locked.log" \
-    "$guard" install --cask skim > /dev/null
+    "$guard_link" install --cask skim > /dev/null
 MACOS_CI_REAL_BREW="$tmp/brew-locked" MACOS_CI_GUARD_LOG="$tmp/locked.log" \
-    "$guard" trust --formula oven-sh/bun/bun
+    "$guard_link" trust --formula oven-sh/bun/bun
 ts_ver="$(MACOS_CI_REAL_BREW="$tmp/brew-locked" MACOS_CI_GUARD_LOG="$tmp/locked.log" \
-    "$guard" list --versions tree-sitter)"
+    "$guard_link" list --versions tree-sitter)"
 [[ "$ts_ver" == "tree-sitter 0.25.0" ]]
 MACOS_CI_REAL_BREW="$tmp/brew-locked" MACOS_CI_GUARD_LOG="$tmp/locked.log" \
-    "$guard" list --cask skim > /dev/null
+    "$guard_link" list --cask skim > /dev/null
 if MACOS_CI_REAL_BREW="$tmp/brew-locked" MACOS_CI_GUARD_LOG="$tmp/locked.log" \
-    "$guard" list --cask nonexistent > /dev/null; then
+    "$guard_link" list --cask nonexistent > /dev/null; then
     echo "locked fallback must fail for missing cask" >&2
     exit 1
 fi
