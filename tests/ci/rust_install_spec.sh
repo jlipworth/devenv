@@ -99,6 +99,72 @@ if RUST_TEST_BREW_EXIT=0 HOME="$tmp/home-keg" GNU_DIR="$repo_root" PATH="$keg_bi
 fi
 grep -Fq 'Installing rustup (Rust toolchain manager)...' "$tmp/output-keg"
 
+# 3c. Prebuilt cargo-outdated release path: verifies SHA-256 and extracts cleanly,
+# and falls back to cargo install on SHA-256 mismatch.
+rel_tmp="$tmp/release-test"
+mkdir -p "$rel_tmp/src" "$rel_tmp/bin" "$rel_tmp/home-ok" "$rel_tmp/home-bad"
+cat > "$rel_tmp/src/cargo-outdated" << 'EOF'
+#!/usr/bin/env bash
+printf 'cargo-outdated 0.20.0\n'
+EOF
+chmod +x "$rel_tmp/src/cargo-outdated"
+tar -czf "$rel_tmp/cargo-outdated.tar.gz" -C "$rel_tmp/src" cargo-outdated
+if command -v sha256sum > /dev/null 2>&1; then
+    rel_sha="$(sha256sum "$rel_tmp/cargo-outdated.tar.gz" | awk '{print $1}')"
+else
+    rel_sha="$(shasum -a 256 "$rel_tmp/cargo-outdated.tar.gz" | awk '{print $1}')"
+fi
+cp "$tmp/bin/uname" "$tmp/bin/brew" "$tmp/bin/rustup" "$tmp/bin/cargo" "$rel_tmp/bin/"
+cat > "$rel_tmp/bin/curl" << EOF
+#!/usr/bin/env bash
+out=""
+while [[ \$# -gt 0 ]]; do
+    if [[ "\$1" == "-o" ]]; then
+        out="\$2"
+        shift 2
+    else
+        shift
+    fi
+done
+cp "$rel_tmp/cargo-outdated.tar.gz" "\$out"
+EOF
+chmod +x "$rel_tmp/bin/curl"
+
+# Matching SHA-256 must install prebuilt binary without compiling cargo-outdated.
+cat > "$rel_tmp/versions.conf" << EOF
+CARGO_OUTDATED_VERSION="0.20.0"
+CARGO_OUTDATED_SHA256_MACOS_ARM64="$rel_sha"
+EOF
+export RUST_TEST_LOG="$tmp/release-ok.log"
+: > "$RUST_TEST_LOG"
+MACOS_CI=true HOME="$rel_tmp/home-ok" GNU_DIR="$repo_root" PATH="$rel_tmp/bin:/usr/bin:/bin" \
+    bash -c '
+        source "$GNU_DIR/common_utils.sh"
+        source "$GNU_DIR/prereq_packages.sh"
+        GNU_DIR="'"$rel_tmp"'"
+        install_cargo_outdated_release "'"$rel_tmp/home-ok/.cargo/bin"'"
+    ' > "$tmp/release-ok.out" 2>&1
+[[ -x "$rel_tmp/home-ok/.cargo/bin/cargo-outdated" ]]
+grep -Fq 'SHA-256 verified prebuilt release' "$tmp/release-ok.out"
+
+# Mismatched SHA-256 must reject the archive cleanly.
+cat > "$rel_tmp/versions.conf" << 'EOF'
+CARGO_OUTDATED_VERSION="0.20.0"
+CARGO_OUTDATED_SHA256_MACOS_ARM64="0000000000000000000000000000000000000000000000000000000000000000"
+EOF
+if MACOS_CI=true HOME="$rel_tmp/home-bad" GNU_DIR="$repo_root" PATH="$rel_tmp/bin:/usr/bin:/bin" \
+    bash -c '
+        source "$GNU_DIR/common_utils.sh"
+        source "$GNU_DIR/prereq_packages.sh"
+        GNU_DIR="'"$rel_tmp"'"
+        install_cargo_outdated_release "'"$rel_tmp/home-bad/.cargo/bin"'"
+    ' > "$tmp/release-bad.out" 2>&1; then
+    printf 'SHA-256 mismatch should have failed install_cargo_outdated_release\n' >&2
+    exit 1
+fi
+[[ ! -e "$rel_tmp/home-bad/.cargo/bin/cargo-outdated" ]]
+grep -Fq 'SHA-256 mismatch' "$tmp/release-bad.out"
+
 # 4. A failed compiler/component install must not continue into extensions.
 for step in 'install stable' 'default stable' 'component add rust-analyzer rustfmt clippy'; do
     export RUST_TEST_LOG="$tmp/rustup-failure.log"

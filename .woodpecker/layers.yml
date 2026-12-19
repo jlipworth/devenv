@@ -12,7 +12,9 @@ when:
     branch: master
     path: &paths
       exclude:
-        - "**/*.md"
+        - README.md
+        - AGENTS.md
+        - CLAUDE.md
         - docs/**
         - LICENSE
         - .claude/**
@@ -44,7 +46,8 @@ when:
         - bin/install-windows-terminal-tooling-from-wsl.sh
         - bin/setup-claugpt
         - notifications/**
-        - tests/**
+        - tests/*.sh
+        - tests/ci/**
   - event: pull_request
     path: *paths
   - event: manual
@@ -56,6 +59,10 @@ variables:
   - &layer_env
     CI: "true"
     DEBIAN_FRONTEND: noninteractive
+    HOMEBREW_NO_AUTO_UPDATE: "1"
+    HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    HOMEBREW_NO_ENV_HINTS: "1"
+    HOMEBREW_NO_ANALYTICS: "1"
   - &shared_when
     - event: [push, pull_request]
       path:
@@ -133,6 +140,7 @@ steps:
       - make git-layer
       - make elisp
       - make sql
+      - export PATH="$HOME/go/bin:$PATH" && command -v sqls
 
   - name: layers-python
     image: *ci_image
@@ -186,6 +194,7 @@ steps:
     when: *shared_when
     commands:
       - make r
+      - Rscript -e 'stopifnot(requireNamespace("languageserver", quietly=TRUE))'
 
   - name: layer-c_cpp
     image: *ci_image
@@ -204,6 +213,7 @@ steps:
       - event: [manual, cron]
     commands:
       - make c_cpp
+      - export PATH="/home/linuxbrew/.linuxbrew/opt/llvm/bin:$PATH" && command -v clangd && command -v clang-format
 
   - name: layer-js
     image: *ci_image
@@ -286,6 +296,7 @@ steps:
     when: *shared_when
     commands:
       - make rust
+      - export PATH="$HOME/.cargo/bin:$PATH" && command -v rustup && command -v cargo && cargo outdated --version
 
   - name: layer-swift
     image: *ci_image
@@ -304,6 +315,7 @@ steps:
       - event: [manual, cron]
     commands:
       - make swift
+      - export PATH="/home/linuxbrew/.linuxbrew/opt/swift/bin:$PATH" && command -v swift && command -v sourcekit-lsp
 
   - name: layer-ai-tools
     image: *ci_image
@@ -360,10 +372,7 @@ steps:
   - name: layer-neovim
     image: *ci_image
     depends_on: []
-    environment:
-      CI: "true"
-      DEBIAN_FRONTEND: noninteractive
-      HOMEBREW_NO_AUTO_UPDATE: "1"
+    environment: *layer_env
     when:
       - event: [push, pull_request]
         path:
@@ -374,6 +383,7 @@ steps:
             - versions.conf
             - .woodpecker/layers.yml
             - nvim/**
+            - tests/nvim/**
             - ci/neovim-smoke.sh
             - ci/nvim-wait-for-mason.lua
       - event: [manual, cron]

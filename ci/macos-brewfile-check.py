@@ -12,12 +12,22 @@ local Cellar/Caskroom/opt metadata), which never touch the API or lock files.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
-DIRECTIVE_RE = re.compile(r"""^\s*(tap|brew|cask)\s+["']([^"']+)["'](.*)$""")
+DIRECTIVE_RE = re.compile(r"""^\s*(tap|brew|cask)\s+["']([^"']+)["'](?:\s+(.*))?$""")
+SUPPORTED_MACOS_CONDITIONS = {
+    "",
+    "if OS.mac?",
+    'if OS.mac? || ENV["DISPLAY"]',
+    "if OS.mac? || ENV['DISPLAY']",
+}
+SKIPPED_LINUX_CONDITIONS = {
+    "if OS.linux?",
+}
 
 
 def run_lines(brew: str, *args: str) -> set[str]:
@@ -29,6 +39,43 @@ def brew_prefix(brew: str) -> Path:
     return Path(
         subprocess.run([brew, "--prefix"], capture_output=True, text=True, check=True).stdout.strip()
     )
+
+
+def load_inventory(brew: str) -> tuple[Path, set[str], set[str], set[str]]:
+    inv_path = os.environ.get("MACOS_CI_BREW_INVENTORY", "")
+    if inv_path:
+        path = Path(inv_path)
+        if path.is_file():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if data.get("brew") == brew:
+                    return (
+                        Path(data["prefix"]),
+                        set(data["taps"]),
+                        set(data["formulae"]),
+                        set(data["casks"]),
+                    )
+            except (OSError, KeyError, json.JSONDecodeError):
+                pass
+    return (
+        brew_prefix(brew),
+        run_lines(brew, "tap"),
+        run_lines(brew, "list", "--formula"),
+        run_lines(brew, "list", "--cask"),
+    )
+
+
+def dump_inventory(brew: str, output_path: Path) -> int:
+    prefix = brew_prefix(brew)
+    data = {
+        "brew": brew,
+        "prefix": str(prefix),
+        "taps": sorted(run_lines(brew, "tap")),
+        "formulae": sorted(run_lines(brew, "list", "--formula")),
+        "casks": sorted(run_lines(brew, "list", "--cask")),
+    }
+    output_path.write_text(json.dumps(data), encoding="utf-8")
+    return 0
 
 
 def receipt_matches_tap(cellar_dir: Path, tap_name: str) -> bool:
@@ -88,34 +135,51 @@ def cask_versions(name: str, prefix: Path) -> list[str]:
     return sorted(p.name for p in cask_dir.iterdir() if p.is_dir() and not p.name.startswith("."))
 
 
-def check_brewfiles(brew: str, paths: list[Path]) -> list[str]:
-    prefix = brew_prefix(brew)
-    taps = run_lines(brew, "tap")
-    formulae = run_lines(brew, "list", "--formula")
-    casks = run_lines(brew, "list", "--cask")
+def strip_comment(raw_line: str) -> str:
+    in_single = False
+    in_double = False
+    for idx, ch in enumerate(raw_line):
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "#" and not in_single and not in_double:
+            return raw_line[:idx].strip()
+    return raw_line.strip()
 
-    missing: list[str] = []
+
+def check_brewfiles(brew: str, paths: list[Path]) -> list[str]:
+    prefix, taps, formulae, casks = load_inventory(brew)
+
+    failures: list[str] = []
     for path in paths:
-        for raw_line in path.read_text(encoding="utf-8").splitlines():
-            line = raw_line.split("#", 1)[0].strip()
+        for line_no, raw_line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            line = strip_comment(raw_line)
             if not line:
                 continue
             match = DIRECTIVE_RE.match(line)
             if not match:
+                failures.append(f"{path}:{line_no}: unsupported Brewfile syntax: {line}")
                 continue
             kind, name, rest = match.groups()
-            if "OS.linux?" in rest and "OS.mac?" not in rest:
+            condition = " ".join((rest or "").split())
+            if condition in SKIPPED_LINUX_CONDITIONS:
+                continue
+            if condition not in SUPPORTED_MACOS_CONDITIONS:
+                failures.append(
+                    f"{path}:{line_no}: unsupported Brewfile condition/options: {condition}"
+                )
                 continue
             if kind == "tap":
                 if name not in taps:
-                    missing.append(f"{path}: missing tap {name}")
+                    failures.append(f"{path}: missing tap {name}")
             elif kind == "brew":
                 if not is_formula_installed(name, prefix, taps, formulae):
-                    missing.append(f"{path}: missing formula {name}")
+                    failures.append(f"{path}: missing formula {name}")
             elif kind == "cask":
                 if not is_cask_installed(name, casks):
-                    missing.append(f"{path}: missing cask {name}")
-    return missing
+                    failures.append(f"{path}: missing cask {name}")
+    return failures
 
 
 def handle_list(args: list[str]) -> int:
@@ -136,10 +200,7 @@ def handle_list(args: list[str]) -> int:
         print("usage: macos-brewfile-check.py --list [flags] REAL_BREW PACKAGE...", file=sys.stderr)
         return 64
     brew, packages = positional[0], positional[1:]
-    prefix = brew_prefix(brew)
-    taps = run_lines(brew, "tap")
-    formulae = set() if cask else run_lines(brew, "list", "--formula")
-    casks = set() if formula else run_lines(brew, "list", "--cask")
+    prefix, taps, formulae, casks = load_inventory(brew)
 
     missing = False
     for pkg in packages:
@@ -172,8 +233,16 @@ def handle_list(args: list[str]) -> int:
 
 def main(argv: list[str]) -> int:
     if not argv:
-        print("usage: macos-brewfile-check.py [--list [flags]] REAL_BREW ARGS...", file=sys.stderr)
+        print(
+            "usage: macos-brewfile-check.py [--list [flags] | --dump-inventory OUT] REAL_BREW ARGS...",
+            file=sys.stderr,
+        )
         return 64
+    if argv[0] == "--dump-inventory":
+        if len(argv) != 3:
+            print("usage: macos-brewfile-check.py --dump-inventory REAL_BREW OUTPUT", file=sys.stderr)
+            return 64
+        return dump_inventory(argv[1], Path(argv[2]))
     if argv[0] == "--list":
         return handle_list(argv[1:])
     if len(argv) < 2:
@@ -181,9 +250,9 @@ def main(argv: list[str]) -> int:
         return 64
     brew = argv[0]
     paths = [Path(p) for p in argv[1:]]
-    missing = check_brewfiles(brew, paths)
-    if missing:
-        for item in missing:
+    failures = check_brewfiles(brew, paths)
+    if failures:
+        for item in failures:
             print(item, file=sys.stderr)
         return 69
     return 0

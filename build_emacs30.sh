@@ -197,7 +197,9 @@ elif [[ "$OS" == "Darwin" ]]; then
     brew bundle --file="$GNU_DIR/brewfiles/Brewfile.emacs-30"
 
     # Ensure Homebrew binaries (giflib-config, tiffinfo, etc.) are on PATH
+    # without shadowing the read-only macOS CI guard.
     export PATH="$(brew --prefix)/bin:$(brew --prefix)/sbin:$PATH"
+    ensure_macos_ci_guard_first
 
     # Let configure find libgccjit. It is a separate Homebrew formula on
     # current macOS rather than part of the gcc formula's library tree.
@@ -275,39 +277,69 @@ if [[ -d "$EMACS_DIR" ]]; then
 fi
 
 if [[ ! -d "$EMACS_DIR" ]]; then
-    # ftp.gnu.org has outages; any mirror is fine because the tarball is
-    # checked against the pinned EMACS_SHA256 before it is used.
-    downloaded=false
-    for base in https://ftp.gnu.org/gnu/emacs https://ftpmirror.gnu.org/emacs \
-        https://mirrors.kernel.org/gnu/emacs; do
-        log "Downloading Emacs ${EMACS_VERSION} from ${base}..."
-        rm -f "${EMACS_TAR}"
-        if [[ "$OS" == "Darwin" ]]; then
-            curl -fsSL --connect-timeout 20 "${base}/${EMACS_TAR}" -o "${EMACS_TAR}" && downloaded=true
-        else
-            wget -q --timeout=20 --tries=2 "${base}/${EMACS_TAR}" && downloaded=true
+    verify_emacs_tarball() {
+        local tar_path="$1"
+        if [[ -z "${EMACS_SHA256:-}" ]]; then
+            return 0
         fi
-        [[ "$downloaded" == true ]] && break
-        log "Download from ${base} failed" "WARNING"
-    done
-    if [[ "$downloaded" != true ]]; then
-        log "Could not download ${EMACS_TAR} from any GNU mirror" "ERROR"
-        exit 1
-    fi
-    if [[ -n "${EMACS_SHA256:-}" ]]; then
+        local actual_sha256
         if command -v sha256sum > /dev/null 2>&1; then
-            actual_sha256="$(sha256sum "${EMACS_TAR}" | awk '{print $1}')"
+            actual_sha256="$(sha256sum "$tar_path" | awk '{print $1}')"
         else
-            actual_sha256="$(shasum -a 256 "${EMACS_TAR}" | awk '{print $1}')"
+            actual_sha256="$(shasum -a 256 "$tar_path" | awk '{print $1}')"
         fi
-        if [[ "$actual_sha256" != "$EMACS_SHA256" ]]; then
-            log "SHA-256 mismatch for ${EMACS_TAR}: got ${actual_sha256}, expected ${EMACS_SHA256}" "ERROR"
+        [[ "$actual_sha256" == "$EMACS_SHA256" ]]
+    }
+
+    downloaded=false
+    cached_tar=""
+    if [[ -n "${EMACS_DOWNLOAD_CACHE:-}" && -n "${EMACS_SHA256:-}" ]]; then
+        cached_tar="${EMACS_DOWNLOAD_CACHE}/${EMACS_TAR}"
+        if [[ -f "$cached_tar" ]] && verify_emacs_tarball "$cached_tar"; then
+            log "Reusing SHA-256 verified ${EMACS_TAR} from download cache" "SUCCESS"
+            cp "$cached_tar" "${EMACS_TAR}"
+            downloaded=true
+        fi
+    fi
+
+    if [[ "$downloaded" != true ]]; then
+        # ftp.gnu.org has frequent stalls/outages; try fast mirrors first and
+        # always verify against the pinned EMACS_SHA256 before extracting.
+        for base in https://ftpmirror.gnu.org/emacs https://mirrors.kernel.org/gnu/emacs \
+            https://ftp.gnu.org/gnu/emacs; do
+            log "Downloading Emacs ${EMACS_VERSION} from ${base}..."
             rm -f "${EMACS_TAR}"
+            if [[ "$OS" == "Darwin" ]]; then
+                curl -fsSL --connect-timeout 20 "${base}/${EMACS_TAR}" -o "${EMACS_TAR}" && downloaded=true
+            else
+                wget -q --timeout=20 --tries=2 "${base}/${EMACS_TAR}" && downloaded=true
+            fi
+            [[ "$downloaded" == true ]] && break
+            log "Download from ${base} failed" "WARNING"
+        done
+        if [[ "$downloaded" != true ]]; then
+            log "Could not download ${EMACS_TAR} from any GNU mirror" "ERROR"
             exit 1
         fi
-        log "Verified ${EMACS_TAR} SHA-256" "SUCCESS"
-    else
-        log "EMACS_SHA256 is not set; skipping tarball verification" "WARNING"
+        if [[ -n "${EMACS_SHA256:-}" ]]; then
+            if ! verify_emacs_tarball "${EMACS_TAR}"; then
+                log "SHA-256 mismatch for ${EMACS_TAR} (expected ${EMACS_SHA256})" "ERROR"
+                rm -f "${EMACS_TAR}"
+                exit 1
+            fi
+            log "Verified ${EMACS_TAR} SHA-256" "SUCCESS"
+            if [[ -n "$cached_tar" ]]; then
+                mkdir -p "$EMACS_DOWNLOAD_CACHE"
+                local_tmp_cache="${cached_tar}.tmp.$$"
+                if cp "${EMACS_TAR}" "$local_tmp_cache"; then
+                    mv -f "$local_tmp_cache" "$cached_tar"
+                else
+                    rm -f "$local_tmp_cache"
+                fi
+            fi
+        else
+            log "EMACS_SHA256 is not set; skipping tarball verification" "WARNING"
+        fi
     fi
     log "Download complete. Extracting..."
     tar -xzf "${EMACS_TAR}"

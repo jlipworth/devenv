@@ -12,8 +12,22 @@ when:
       - makefile
       - versions.conf
       - requirements.txt
+      - bundled_fonts.py
+      - good_fonts/**
       - .spacemacs
       - jal-functions.el
+      - .vimrc
+      - snippets/**
+      - nvim/**
+      - tests/nvim/**
+      - .blerc
+      - .shell_aliases
+      - .tmux.conf.local
+      - starship.toml
+      - ghostty/**
+      - .claude_*
+      - .codex_*
+      - .opencode.json
       - brewfiles/**
       - bin/**
       - ci/macos-*

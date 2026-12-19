@@ -47,14 +47,12 @@ def _same_content(source: Path, target: Path, source_digest: bytes) -> bool:
     return digest(target) == source_digest
 
 
-def install(fonts: list[Path], destination: Path, digests: dict[Path, bytes] | None = None) -> set[Path]:
+def install(fonts: list[Path], destination: Path, digests: dict[Path, bytes] | None = None) -> None:
     destination.mkdir(parents=True, exist_ok=True)
-    verified: set[Path] = set()
     for source in fonts:
         source_digest = digests[source] if digests is not None else digest(source)
         target = destination / source.name
         if _same_content(source, target, source_digest):
-            verified.add(source)
             continue
         fd, staging = tempfile.mkstemp(prefix=".font-install-", dir=destination)
         os.close(fd)
@@ -63,10 +61,8 @@ def install(fonts: list[Path], destination: Path, digests: dict[Path, bytes] | N
             if digest(Path(staging)) != source_digest:
                 raise ValueError(f"copied font differs from source: {source.name}")
             os.replace(staging, target)
-            verified.add(source)
         finally:
             Path(staging).unlink(missing_ok=True)
-    return verified
 
 
 def verify(
@@ -75,12 +71,9 @@ def verify(
     *,
     icons: bool,
     digests: dict[Path, bytes] | None = None,
-    verified: set[Path] | None = None,
 ) -> None:
     failures = []
     for source in fonts:
-        if verified is not None and source in verified:
-            continue
         source_digest = digests[source] if digests is not None else digest(source)
         target = destination / source.name
         if not _same_content(source, target, source_digest):
@@ -108,11 +101,11 @@ def main() -> int:
             print(f"DRY-RUN: install and verify {len(fonts)} bundled fonts at {destination}")
             return 0
         digests = {font: digest(font) for font in fonts}
-        verified: set[Path] | None = None
-        if args.mode == "install":
-            verified = install(fonts, destination, digests=digests)
         icons = args.mode == "verify" and not args.skip_icons
-        verify(fonts, destination, icons=icons, digests=digests, verified=verified)
+        if args.mode == "install":
+            install(fonts, destination, digests=digests)
+        else:
+            verify(fonts, destination, icons=icons, digests=digests)
     except (OSError, ValueError) as error:
         print(f"FAIL: fonts: {error}", file=sys.stderr)
         return 1

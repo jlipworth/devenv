@@ -36,6 +36,23 @@ HOME="$tmp/home" GNU_DIR="$repo_root" PATH="$tmp/bin:/usr/bin:/bin" CI=true \
 grep -Fxq 'brew install pkg-alpha pkg-beta pkg-gamma' "$OPT_TEST_LOG"
 grep -Fxq 'brew install pkg-delta' "$OPT_TEST_LOG"
 
+# 1b. A skipped CI refresh (when all packages were already installed) or a failed
+# refresh must NOT be memoized as updated.
+cat > "$tmp/bin/already-present" << 'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+chmod +x "$tmp/bin/already-present"
+export OPT_TEST_LOG="$tmp/brew-memo.log"
+HOME="$tmp/home" GNU_DIR="$repo_root" PATH="$tmp/bin:/usr/bin:/bin" CI=true \
+    bash -c '
+        source "$GNU_DIR/common_utils.sh"
+        install_packages already-present
+        install_packages pkg-missing-later
+    ' > /dev/null 2>&1
+[[ "$(grep -c '^brew update$' "$OPT_TEST_LOG")" == 1 ]]
+grep -Fxq 'brew install pkg-missing-later' "$OPT_TEST_LOG"
+
 # 2. npm_install_global must batch packages into one npm call and export
 # npm_config_fund/audit=false without mutating CLI flags.
 cat > "$tmp/bin/npm" << 'EOF'
@@ -71,9 +88,54 @@ grep -Fq 'uv tool install --force pyright>=' "$OPT_TEST_LOG"
 grep -Fq 'uv tool install --force ruff>=' "$OPT_TEST_LOG"
 grep -Fq 'uv tool install --force jupytext>=' "$OPT_TEST_LOG"
 
-# 4. Every .woodpecker/*.yml must parse cleanly (if PyYAML is present) and keep
-# every makefile prereq-layers-all target covered by .woodpecker/layers.yml.
+# 3b. Empty/comments-only requirements.txt must work under set -u (Bash 3.2),
+# and uv failures must propagate non-zero status.
+empty_req_dir="$tmp/empty-req"
+mkdir -p "$empty_req_dir"
+printf '# only comments\n\n' > "$empty_req_dir/requirements.txt"
+HOME="$tmp/home" GNU_DIR="$repo_root" PATH="$tmp/bin:/usr/bin:/bin" \
+    bash -euo pipefail -c '
+        source "$GNU_DIR/common_utils.sh"
+        GNU_DIR="'"$empty_req_dir"'"
+        install_python_requirements_tools uv false
+    ' > /dev/null 2>&1
+
+cat > "$tmp/bin/uv-fail-dir-uv" << 'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+mkdir -p "$tmp/uv-fail-bin"
+cp "$tmp/bin/uname" "$tmp/bin/brew" "$tmp/uv-fail-bin/"
+mv "$tmp/bin/uv-fail-dir-uv" "$tmp/uv-fail-bin/uv"
+chmod +x "$tmp/uv-fail-bin/uv"
+if HOME="$tmp/home" GNU_DIR="$repo_root" PATH="$tmp/uv-fail-bin:/usr/bin:/bin" \
+    bash -c '
+        source "$GNU_DIR/common_utils.sh"
+        install_python_requirements_tools uv false
+    ' > /dev/null 2>&1; then
+    echo "install_python_requirements_tools must fail when uv tool install fails" >&2
+    exit 1
+fi
+
+# 3c. ensure_uv_installed must fail when download fails (no silent curl | sh),
+# and install_python_prereqs must fail when neither uv nor pipx is available.
+mkdir -p "$tmp/no-uv-bin"
+cp "$tmp/bin/uname" "$tmp/no-uv-bin/"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$tmp/no-uv-bin/brew"
+printf '#!/usr/bin/env bash\nexit 22\n' > "$tmp/no-uv-bin/curl"
+chmod +x "$tmp/no-uv-bin/brew" "$tmp/no-uv-bin/curl"
+if HOME="$tmp/home-no-uv" GNU_DIR="$repo_root" PATH="$tmp/no-uv-bin:/usr/bin:/bin" \
+    NO_ADMIN=true "$repo_root/prereq_packages.sh" install_python_prereqs > /dev/null 2>&1; then
+    echo "install_python_prereqs must fail when uv bootstrap fails and pipx is unavailable" >&2
+    exit 1
+fi
+
+# 4. Every .woodpecker/*.yml must parse cleanly (if PyYAML is present), keep
+# every makefile prereq-layers-all target covered by .woodpecker/layers.yml
+# (exact target match, not substring), and avoid top-level excludes that shadow
+# step-level includes.
 python3 - "$repo_root" << 'PY'
+import fnmatch
 import re
 import sys
 from pathlib import Path
@@ -85,7 +147,10 @@ assert match, "prereq-layers-all target not found in makefile"
 targets = match.group(1).split()
 
 layers_yml = (root / ".woodpecker/layers.yml").read_text(encoding="utf-8")
-missing = [t for t in targets if f"make {t}" not in layers_yml]
+missing = [
+    t for t in targets
+    if not re.search(rf"(^|\s)make\s+{re.escape(t)}(\s|$)", layers_yml, re.MULTILINE)
+]
 assert not missing, f"layers.yml is missing prereq-layers-all targets: {missing}"
 
 try:
@@ -97,6 +162,14 @@ if yaml is not None:
     for path in sorted((root / ".woodpecker").glob("*.yml")):
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         assert isinstance(data, dict) and "steps" in data, f"invalid workflow: {path}"
+    layers_data = yaml.safe_load(layers_yml)
+    top_excludes = []
+    for cond in layers_data.get("when", []):
+        if isinstance(cond, dict) and isinstance(cond.get("path"), dict):
+            top_excludes.extend(cond["path"].get("exclude", []))
+    for must_reach in (".claude_global.md", ".codex_instructions.md", "tests/nvim/run_nvim_tests.sh"):
+        blocked = [pat for pat in top_excludes if fnmatch.fnmatch(must_reach, pat)]
+        assert not blocked, f"layers.yml top-level exclude {blocked} shadows {must_reach}"
 PY
 
 # 5. Fast-path activate_default_node resolves ~/.nvm/alias/default directly

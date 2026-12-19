@@ -6,6 +6,10 @@ local M = {}
 -- A line like `# %` (single percent) is NOT a cell marker and must not match.
 M.MARKER = "^# %%%%"
 
+-- Bounded chunk size for marker scans: minimizes nvim_buf_get_lines FFI
+-- round-trips without copying entire large buffers when markers are nearby.
+local CHUNK_SIZE = 256
+
 -- Find the next marker line strictly after `line`, or nil.
 function M.find_next_marker(bufnr, line)
   local total = vim.api.nvim_buf_line_count(bufnr)
@@ -13,11 +17,15 @@ function M.find_next_marker(bufnr, line)
     return nil
   end
   local start_idx = math.max(line, 0)
-  local lines = vim.api.nvim_buf_get_lines(bufnr, start_idx, total, false)
-  for offset, l in ipairs(lines) do
-    if l:match(M.MARKER) then
-      return start_idx + offset
+  while start_idx < total do
+    local end_idx = math.min(start_idx + CHUNK_SIZE, total)
+    local lines = vim.api.nvim_buf_get_lines(bufnr, start_idx, end_idx, false)
+    for offset, l in ipairs(lines) do
+      if l:match(M.MARKER) then
+        return start_idx + offset
+      end
     end
+    start_idx = end_idx
   end
   return nil
 end
@@ -28,11 +36,16 @@ function M.find_prev_marker(bufnr, line)
   if stop < 1 then
     return nil
   end
-  local lines = vim.api.nvim_buf_get_lines(bufnr, 0, stop, false)
-  for i = #lines, 1, -1 do
-    if lines[i]:match(M.MARKER) then
-      return i
+  local end_idx = stop
+  while end_idx > 0 do
+    local start_idx = math.max(end_idx - CHUNK_SIZE, 0)
+    local lines = vim.api.nvim_buf_get_lines(bufnr, start_idx, end_idx, false)
+    for i = #lines, 1, -1 do
+      if lines[i]:match(M.MARKER) then
+        return start_idx + i
+      end
     end
+    end_idx = start_idx
   end
   return nil
 end

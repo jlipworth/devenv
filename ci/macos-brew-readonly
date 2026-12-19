@@ -109,13 +109,14 @@ case "$command_name" in
         ;;
     list)
         check_err="$(mktemp "${TMPDIR:-/tmp}/brew-guard.XXXXXX")"
+        status=0
         if "$real_brew" list "$@" 2> "$check_err"; then
             rm -f "$check_err"
             exit 0
+        else
+            status=$?
         fi
-        status=$?
         if is_lock_permission_error "$check_err"; then
-            rm -f "$check_err"
             list_flags=()
             list_pkgs=()
             for arg in "$@"; do
@@ -128,6 +129,7 @@ case "$command_name" in
                 esac
             done
             if [[ ${#list_pkgs[@]} -gt 0 ]]; then
+                rm -f "$check_err"
                 exec python3 "$brewfile_helper" --list "${list_flags[@]+"${list_flags[@]}"}" "$real_brew" "${list_pkgs[@]}"
             fi
         fi
@@ -137,11 +139,13 @@ case "$command_name" in
         ;;
     trust)
         check_err="$(mktemp "${TMPDIR:-/tmp}/brew-guard.XXXXXX")"
+        status=0
         if "$real_brew" trust "$@" 2> "$check_err"; then
             rm -f "$check_err"
             exit 0
+        else
+            status=$?
         fi
-        status=$?
         if is_lock_permission_error "$check_err"; then
             rm -f "$check_err"
             exit 0
@@ -162,16 +166,15 @@ case "$command_name" in
             fi
         done
         ;;
-    update | upgrade | uninstall | reinstall | cleanup | autoremove | link | unlink | pin | unpin | services)
-        note_failure "blocked mutating Homebrew command: brew $command_name $*"
-        exit 77
+    --prefix | --version | --cellar | --caskroom | --cache | --repository | --repo | --env | shellenv | config | outdated | help | info | deps | uses | search | doctor)
+        # Explicit allowlist of read-only queries used by setup scripts.
+        exec "$real_brew" "$command_name" "$@"
         ;;
     "")
         exec "$real_brew"
         ;;
     *)
-        # Queries used by the setup scripts (`--prefix`, `shellenv`, `config`,
-        # `outdated`, etc.) are delegated unchanged.
-        exec "$real_brew" "$command_name" "$@"
+        note_failure "blocked mutating Homebrew command: brew $command_name $*"
+        exit 77
         ;;
 esac

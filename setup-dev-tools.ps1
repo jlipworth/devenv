@@ -428,7 +428,8 @@ function Test-GnuFilesCheckoutValid {
         ".psmux.conf",
         "alacritty.windows.toml",
         "install-windows-terminal-tooling.ps1",
-        "nvim"
+        "nvim",
+        "versions.conf"
     )
 
     foreach ($requiredPath in $requiredPaths) {

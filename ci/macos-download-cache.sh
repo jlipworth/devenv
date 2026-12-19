@@ -7,14 +7,19 @@ macos_ci_download_cache() {
     export npm_config_cache="$cache_root/npm"
     export NPM_CONFIG_CACHE="$npm_config_cache"
     export UV_CACHE_DIR="$cache_root/uv"
+    export EMACS_DOWNLOAD_CACHE="$cache_root/emacs"
     export CARGO_HOME="$HOME/.cargo"
     export OPAMROOT="$HOME/.opam"
-    mkdir -p "$npm_config_cache" "$UV_CACHE_DIR" "$cache_root/cargo-archives" \
-        "$cache_root/cargo-git" "$cache_root/opam" \
-        "$HOME/.cargo/registry" "$HOME/.cargo/git" "$HOME/.opam"
+    export GOMODCACHE="$HOME/go/pkg/mod"
+    mkdir -p "$npm_config_cache" "$UV_CACHE_DIR" "$EMACS_DOWNLOAD_CACHE" \
+        "$cache_root/cargo-archives" "$cache_root/cargo-git" \
+        "$cache_root/opam" "$cache_root/go-download" \
+        "$HOME/.cargo/registry" "$HOME/.cargo/git" "$HOME/.opam" \
+        "$GOMODCACHE/cache"
     macos_ci_cache_link "$cache_root/cargo-archives" "$CARGO_HOME/registry/cache"
     macos_ci_cache_link "$cache_root/cargo-git" "$CARGO_HOME/git/db"
     macos_ci_cache_link "$cache_root/opam" "$OPAMROOT/download-cache"
+    macos_ci_cache_link "$cache_root/go-download" "$GOMODCACHE/cache/download"
 }
 
 macos_ci_cache_link() {

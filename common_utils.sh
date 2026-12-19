@@ -4,6 +4,15 @@
 OS="$(uname -s)"
 NO_ADMIN="${NO_ADMIN:-false}"
 
+# In ephemeral CI containers, skip Homebrew's implicit auto-update, 30-day
+# cleanup, analytics, and hints unless explicitly overridden.
+if [[ "${CI:-false}" == "true" ]]; then
+    export HOMEBREW_NO_AUTO_UPDATE="${HOMEBREW_NO_AUTO_UPDATE:-1}"
+    export HOMEBREW_NO_INSTALL_CLEANUP="${HOMEBREW_NO_INSTALL_CLEANUP:-1}"
+    export HOMEBREW_NO_ENV_HINTS="${HOMEBREW_NO_ENV_HINTS:-1}"
+    export HOMEBREW_NO_ANALYTICS="${HOMEBREW_NO_ANALYTICS:-1}"
+fi
+
 # Standard directory paths
 # Priority:
 # 1. Explicit GNU_DIR environment override
@@ -16,7 +25,7 @@ else
     COMMON_UTILS_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
     if [[ -f "$COMMON_UTILS_DIR/versions.conf" ]]; then
         GNU_DIR="$COMMON_UTILS_DIR"
-    elif [[ "$CI" == "true" ]]; then
+    elif [[ "${CI:-false}" == "true" ]]; then
         GNU_DIR="$(pwd)"
     else
         GNU_DIR="$HOME/GNU_files"
@@ -156,6 +165,13 @@ detect_linux_gcc_version() {
     echo "${gcc_version:-11}"
 }
 
+# Keep the macOS CI read-only Homebrew/sudo guard ahead of real Homebrew.
+ensure_macos_ci_guard_first() {
+    if [[ "${MACOS_CI:-false}" == "true" && -n "${MACOS_CI_GUARD_BIN:-}" && -d "$MACOS_CI_GUARD_BIN" ]]; then
+        export PATH="${MACOS_CI_GUARD_BIN}:${PATH}"
+    fi
+}
+
 # Configure Homebrew/Linuxbrew build toolchain env (PATH, PKG_CONFIG_PATH,
 # binutils, and on Linux optionally Homebrew GCC). Shared by build_emacs30.sh
 # and build_neovim.sh.
@@ -166,6 +182,7 @@ configure_brew_toolchain_env() {
 
     brew_prefix="$(brew --prefix)"
     export PATH="${brew_prefix}/bin:${brew_prefix}/sbin:$PATH"
+    ensure_macos_ci_guard_first
     export PKG_CONFIG_PATH="${brew_prefix}/lib/pkgconfig:${brew_prefix}/share/pkgconfig:${PKG_CONFIG_PATH:-}"
 
     # Prefer Homebrew binutils on Linux so Homebrew GCC uses a matching
@@ -177,6 +194,7 @@ configure_brew_toolchain_env() {
         elif [[ -d "${binutils_prefix}/bin" ]]; then
             export PATH="${binutils_prefix}/bin:$PATH"
         fi
+        ensure_macos_ci_guard_first
         log "binutils tools configured from: $binutils_prefix"
     fi
 
@@ -606,17 +624,23 @@ install_packages() {
         fi
     done
 
-    # Run package index refresh at most once per process, only when needed.
+    # Run package index refresh at most once per process after it succeeds, and
+    # never memoize a skipped or failed refresh (CI Debian images strip apt lists).
     if [[ "$_PACKAGES_UPDATED" == "false" ]]; then
         if [[ "$DISTRO" == "arch" ]]; then
             log "Skipping metadata-only refresh on Arch (avoid partial-upgrade state)"
+            _PACKAGES_UPDATED=true
         elif [[ "$OS" == "Darwin" && "${MACOS_CI:-false}" == "true" ]]; then
             log "MACOS_CI=true: using runner-provisioned Homebrew metadata"
+            _PACKAGES_UPDATED=true
         elif [[ ${#to_install[@]} -gt 0 || "${CI:-false}" != "true" ]]; then
             log "Checking for new repositories..."
-            $UPDATE_CMD
+            if $UPDATE_CMD; then
+                _PACKAGES_UPDATED=true
+            else
+                log "Package index refresh failed; continuing with available metadata." "WARNING"
+            fi
         fi
-        _PACKAGES_UPDATED=true
     fi
 
     if [[ ${#to_install[@]} -gt 0 ]]; then
@@ -732,7 +756,8 @@ install_python_requirements_tools() {
         specs=("pyright" "debugpy" "autoflake" "flake8" "isort" "jupytext")
     fi
 
-    for spec in "${specs[@]}"; do
+    local failed=0
+    for spec in "${specs[@]+"${specs[@]}"}"; do
         # Extract bare package name (strip [extras] and version specifiers)
         pkg_name="${spec%%\[*}"
         pkg_name="${pkg_name%%[><=!]*}"
@@ -741,19 +766,32 @@ install_python_requirements_tools() {
         if [[ "$py_tool" == "uv" ]]; then
             log "Installing $pkg_name via uv..."
             if [[ "$upgrade" == "true" ]]; then
-                uv tool install --force --upgrade "$spec" || log "Error installing $pkg_name via uv." "WARNING"
+                if ! uv tool install --force --upgrade "$spec"; then
+                    log "Error installing $pkg_name via uv." "ERROR"
+                    failed=1
+                fi
             else
-                uv tool install --force "$spec" || log "Error installing $pkg_name via uv." "WARNING"
+                if ! uv tool install --force "$spec"; then
+                    log "Error installing $pkg_name via uv." "ERROR"
+                    failed=1
+                fi
             fi
         else
             log "Installing $pkg_name via pipx..."
             if [[ "$upgrade" == "true" ]]; then
-                $PIP_CMD --force "$spec" || log "Error installing $pkg_name via pipx." "WARNING"
+                if ! $PIP_CMD --force "$spec"; then
+                    log "Error installing $pkg_name via pipx." "ERROR"
+                    failed=1
+                fi
             else
-                $PIP_CMD "$spec" || log "Error installing $pkg_name via pipx." "WARNING"
+                if ! $PIP_CMD "$spec"; then
+                    log "Error installing $pkg_name via pipx." "ERROR"
+                    failed=1
+                fi
             fi
         fi
     done
+    return "$failed"
 }
 
 # Install AUR packages (Arch only)

@@ -146,6 +146,11 @@ export CI=true
 export CI_INSTALL=true
 export MACOS_CI_REAL_BREW="$real_brew"
 export MACOS_CI_GUARD_LOG="$guard_log"
+export MACOS_CI_GUARD_BIN="$guard_bin"
+# Capture one immutable read-only Homebrew inventory for fallback queries.
+brew_inventory="$workspace/brew-inventory.json"
+python3 "$repo_root/ci/macos-brewfile-check.py" --dump-inventory "$real_brew" "$brew_inventory"
+export MACOS_CI_BREW_INVENTORY="$brew_inventory"
 # Keep temporary files inside the workspace, and keep the Go module cache
 # writable so a plain recursive delete (the agent's, on cancel) can remove it.
 mkdir -p "$workspace/tmp"
@@ -160,7 +165,9 @@ export PATH="$guard_bin:$EMACS_PREFIX/bin:$HOME/.local/bin:$npm_config_prefix/bi
 source "$repo_root/ci/macos-download-cache.sh"
 macos_ci_download_cache "$download_cache"
 
+setup_start="$(date +%s)"
 make -C "$repo_root" full-setup
+echo "macOS CI timing: full-setup took $(($(date +%s) - setup_start))s"
 
 emacs_bin="$EMACS_PREFIX/bin/emacs"
 [[ -x "$emacs_bin" ]] || {
@@ -194,7 +201,9 @@ git -C "$spacemacs_dir" fetch --depth 100 origin \
     'refs/heads/develop:refs/remotes/origin/develop'
 
 # Exercises the actual tracked .spacemacs symlink created by `full-setup`.
+smoke_start="$(date +%s)"
 "$repo_root/ci/spacemacs-smoke.sh" "$emacs_bin" "$spacemacs_dir"
+echo "macOS CI timing: spacemacs-smoke took $(($(date +%s) - smoke_start))s"
 
 if [[ -s "$guard_log" ]]; then
     echo "macOS CI detected an unsafe or missing host prerequisite:" >&2

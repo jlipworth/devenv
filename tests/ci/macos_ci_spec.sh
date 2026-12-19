@@ -230,4 +230,70 @@ if MACOS_CI_REAL_BREW="$tmp/brew-locked" MACOS_CI_GUARD_LOG="$tmp/locked.log" \
 fi
 [[ ! -s "$tmp/locked.log" ]]
 
+# Non-lock errors on `list` and `trust` must propagate non-zero exit status,
+# and unknown subcommands must be blocked (fail-closed allowlist).
+: > "$tmp/fail.log"
+if MACOS_CI_REAL_BREW=/usr/bin/false MACOS_CI_GUARD_LOG="$tmp/fail.log" \
+    "$guard_link" list --versions anything 2> /dev/null; then
+    echo "list must propagate non-zero status on non-lock brew failure" >&2
+    exit 1
+fi
+if MACOS_CI_REAL_BREW=/usr/bin/false MACOS_CI_GUARD_LOG="$tmp/fail.log" \
+    "$guard_link" trust --formula oven-sh/bun/bun 2> /dev/null; then
+    echo "trust must propagate non-zero status on non-lock brew failure" >&2
+    exit 1
+fi
+if MACOS_CI_REAL_BREW="$tmp/brew" MACOS_CI_GUARD_LOG="$tmp/fail.log" \
+    "$guard_link" fetch git 2> /dev/null; then
+    echo "unknown/non-allowlisted brew subcommand must be blocked" >&2
+    exit 1
+fi
+grep -q 'blocked mutating Homebrew command: brew fetch git' "$tmp/fail.log"
+
+# configure_brew_toolchain_env must keep MACOS_CI_GUARD_BIN ahead of real Homebrew.
+guard_first="$(MACOS_CI=true MACOS_CI_GUARD_BIN="$tmp/guard-bin" \
+    MACOS_CI_REAL_BREW="$tmp/brew-locked" MACOS_CI_GUARD_LOG="$tmp/locked.log" \
+    GNU_DIR="$repo_root" PATH="$tmp/guard-bin:$tmp:/usr/bin:/bin" \
+    bash -c 'source "$GNU_DIR/common_utils.sh"; configure_brew_toolchain_env false > /dev/null; command -v brew')"
+[[ "$guard_first" == "$tmp/guard-bin/brew" ]]
+
+# macos-brewfile-check.py must fail closed on unsupported syntax/conditions,
+# support --dump-inventory, and parse every tracked Brewfile cleanly.
+cat > "$tmp/Brewfile.bad-directive" << 'EOF'
+mas "Xcode", id: 497799835
+EOF
+if python3 "$repo_root/ci/macos-brewfile-check.py" "$tmp/brew-locked" "$tmp/Brewfile.bad-directive" 2> /dev/null; then
+    echo "unsupported Brewfile directive must fail closed" >&2
+    exit 1
+fi
+cat > "$tmp/Brewfile.bad-cond" << 'EOF'
+brew "tree-sitter" if ENV["UNKNOWN_FLAG"]
+EOF
+if python3 "$repo_root/ci/macos-brewfile-check.py" "$tmp/brew-locked" "$tmp/Brewfile.bad-cond" 2> /dev/null; then
+    echo "unsupported Brewfile condition must fail closed" >&2
+    exit 1
+fi
+
+python3 "$repo_root/ci/macos-brewfile-check.py" --dump-inventory "$tmp/brew-locked" "$tmp/inv.json"
+MACOS_CI_BREW_INVENTORY="$tmp/inv.json" \
+    python3 "$repo_root/ci/macos-brewfile-check.py" "$tmp/brew-locked" "$tmp/Brewfile.ok"
+
+# Verify every tracked Brewfile has only supported directives/conditions.
+python3 - "$repo_root" "$tmp/brew-locked" << 'PY'
+import subprocess, sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+brew = sys.argv[2]
+brewfiles = sorted((root / "brewfiles").glob("Brewfile.*"))
+assert brewfiles, "no tracked Brewfiles found"
+proc = subprocess.run(
+    [sys.executable, str(root / "ci/macos-brewfile-check.py"), brew, *[str(p) for p in brewfiles]],
+    capture_output=True,
+    text=True,
+)
+for line in proc.stderr.splitlines():
+    assert "unsupported Brewfile" not in line, f"Brewfile parser rejected tracked file: {line}"
+PY
+
 echo "macOS CI guard tests passed"

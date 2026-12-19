@@ -157,7 +157,8 @@ install_homebrew() {
 }
 
 ensure_uv_installed() {
-    if is_installed "uv"; then
+    export PATH="$HOME/.local/bin:$PATH"
+    if command -v uv > /dev/null 2>&1 && uv --version > /dev/null 2>&1; then
         return 0
     fi
 
@@ -166,13 +167,24 @@ ensure_uv_installed() {
         brew install uv || log "Brew install for uv failed, falling back to official installer." "WARNING"
     fi
 
-    if ! is_installed "uv"; then
-        curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh || {
+    if ! command -v uv > /dev/null 2>&1 || ! uv --version > /dev/null 2>&1; then
+        local uv_installer
+        uv_installer="$(mktemp "${TMPDIR:-/tmp}/uv-install.XXXXXX")"
+        if ! curl -fsSL --retry 3 --retry-delay 5 https://astral.sh/uv/install.sh -o "$uv_installer" ||
+            ! env UV_NO_MODIFY_PATH=1 sh "$uv_installer"; then
+            rm -f "$uv_installer"
             log "Failed to install uv." "ERROR"
             return 1
-        }
+        fi
+        rm -f "$uv_installer"
         export PATH="$HOME/.local/bin:$PATH"
         add_to_path "$HOME/.local/bin" "uv"
+        hash -r 2> /dev/null || true
+    fi
+
+    if ! command -v uv > /dev/null 2>&1 || ! uv --version > /dev/null 2>&1; then
+        log "uv is not runnable after installation." "ERROR"
+        return 1
     fi
 
     return 0
@@ -428,7 +440,11 @@ install_markdown_support() {
 
     # Mermaid CLI for rendering mermaid diagrams in markdown
     log "Installing mermaid-cli for diagram rendering..."
-    $NODE_CMD install -g @mermaid-js/mermaid-cli || log "Error installing mermaid-cli." "WARNING"
+    if [[ "${CI:-false}" == "true" ]]; then
+        PUPPETEER_SKIP_DOWNLOAD=true npm_install_global @mermaid-js/mermaid-cli || log "Error installing mermaid-cli." "WARNING"
+    else
+        npm_install_global @mermaid-js/mermaid-cli || log "Error installing mermaid-cli." "WARNING"
+    fi
 
     # grip for GitHub-flavored markdown preview (installed via requirements.txt)
 }
@@ -701,18 +717,27 @@ install_python_prereqs() {
             uv python install 3.12 || log "uv could not preinstall Python 3.12; continuing with automatic Python downloads." "WARNING"
         fi
 
-        install_python_requirements_tools "uv"
+        if ! install_python_requirements_tools "uv"; then
+            log "One or more Python tools from requirements.txt failed to install via uv." "ERROR"
+            return 1
+        fi
         add_to_path "$HOME/.local/bin" "Python/uv tools"
 
         # ipykernel is a library without its own executable, so it cannot be
         # installed as a standalone uv tool. Inject it into the IPython tool
         # environment and register that interpreter as a user kernel.
         local uv_tool_root ipython_python
-        uv_tool_root="$(uv tool dir)"
+        uv_tool_root="$(uv tool dir)" || {
+            log "Failed to determine uv tool directory." "ERROR"
+            return 1
+        }
         ipython_python="${uv_tool_root}/ipython/bin/python3"
         if [[ ! -x "$ipython_python" ]] || ! "$ipython_python" -c 'import ipykernel' > /dev/null 2>&1; then
             log "Adding ipykernel to the uv-managed IPython environment..." "INFO"
-            uv tool install --force ipython --with ipykernel || log "Failed to install ipython with ipykernel." "WARNING"
+            if ! uv tool install --force ipython --with ipykernel; then
+                log "Failed to install ipython with ipykernel." "ERROR"
+                return 1
+            fi
         fi
         if [[ -x "$ipython_python" ]]; then
             "$ipython_python" -m ipykernel install --user --name uv-ipython --display-name "Python (uv IPython)" ||
@@ -736,7 +761,15 @@ install_python_prereqs() {
         install_packages "python3" "python3-pip" "pipx"
     fi
 
-    install_python_requirements_tools "pipx"
+    if ! command -v pipx > /dev/null 2>&1; then
+        log "Neither uv nor pipx is available to install Python tools." "ERROR"
+        return 1
+    fi
+
+    if ! install_python_requirements_tools "pipx"; then
+        log "One or more Python tools from requirements.txt failed to install via pipx." "ERROR"
+        return 1
+    fi
 
     local python_bin_dir
     python_bin_dir="$(python3 -m site --user-base)/bin"
@@ -774,15 +807,21 @@ install_r_support() {
     local r_available=false
     local using_linuxbrew=false
 
-    if [[ "$OS" == "Linux" ]] && is_installed "brew"; then
-        using_linuxbrew=true
-        log "Installing R via Homebrew/Linuxbrew..."
-        # languageserver's deps fs and xml2 link libuv and libxml2. Install R and
-        # both native deps in a single Homebrew call.
-        brew install r libuv libxml2 || log "Error installing R/libuv/libxml2 via Homebrew." "WARNING"
-    elif [[ "$OS" == "Linux" ]] && no_admin_mode; then
-        log "NO_ADMIN=true and Homebrew is not available: skipping system R installation." "WARNING"
-        log "Install Linuxbrew R first, then rerun this target to configure languageserver in your user library." "WARNING"
+    # On Linux with admin rights, prefer distro R so Debian/Ubuntu can install
+    # prebuilt Posit P3M binaries instead of pouring Linuxbrew's full toolchain
+    # and compiling languageserver from source. Use Linuxbrew R under NO_ADMIN
+    # (or unsupported Linux distros).
+    if [[ "$OS" == "Linux" ]] && { no_admin_mode || [[ "$DISTRO" != "debian" && "$DISTRO" != "arch" ]]; }; then
+        if is_installed "brew"; then
+            using_linuxbrew=true
+            log "Installing R via Homebrew/Linuxbrew..."
+            # languageserver's deps fs and xml2 link libuv and libxml2. Install R and
+            # both native deps in a single Homebrew call.
+            brew install r libuv libxml2 || log "Error installing R/libuv/libxml2 via Homebrew." "WARNING"
+        elif no_admin_mode; then
+            log "NO_ADMIN=true and Homebrew is not available: skipping system R installation." "WARNING"
+            log "Install Linuxbrew R first, then rerun this target to configure languageserver in your user library." "WARNING"
+        fi
     elif [[ "$OS" == "Darwin" ]]; then
         install_packages "r"
     elif [[ "$DISTRO" == "arch" ]]; then
@@ -793,7 +832,7 @@ install_r_support() {
         install_packages "r-base" "r-base-dev" "libcurl4-openssl-dev" "libssl-dev" "libxml2-dev"
     fi
 
-    if is_installed "Rscript"; then
+    if command -v Rscript > /dev/null 2>&1; then
         log "Ensuring the R languageserver package is installed..."
         if [[ "$using_linuxbrew" == "true" ]]; then
             configure_r_brew_compiler
@@ -845,13 +884,16 @@ install_r_support() {
             return 1
         fi
     else
-        log "Rscript not found on PATH; skipping languageserver install." "WARNING"
+        if [[ "$OS" == "Linux" ]] && no_admin_mode && ! is_installed "brew"; then
+            log "R support partially configured: user-library setup was skipped because no usable R installation is available in user space yet." "WARNING"
+            return 0
+        fi
+        log "Rscript not found on PATH after R installation." "ERROR"
+        return 1
     fi
 
     if [[ "$r_available" == "true" ]]; then
         log "R support installed/configured successfully." "SUCCESS"
-    elif [[ "$OS" == "Linux" ]] && no_admin_mode; then
-        log "R support partially configured: user-library setup was skipped because no usable R installation is available in user space yet." "WARNING"
     fi
 }
 
@@ -1080,7 +1122,15 @@ install_terraform_support() {
 
 install_cargo_outdated_release() {
     local dest_dir="$1"
-    local target_arch target_triple version url tmp_dir
+    local target_arch target_triple version expected_sha256 actual_sha256 url tmp_dir
+
+    # Load pinned version and per-platform SHA-256 digests from versions.conf.
+    if [[ -f "$GNU_DIR/versions.conf" ]]; then
+        # shellcheck source=versions.conf
+        source "$GNU_DIR/versions.conf"
+    fi
+    version="${CARGO_OUTDATED_VERSION:-}"
+    [[ -n "$version" ]] || return 1
 
     case "$(uname -m)" in
         x86_64 | amd64) target_arch="x86_64" ;;
@@ -1090,17 +1140,44 @@ install_cargo_outdated_release() {
 
     if [[ "$OS" == "Darwin" ]]; then
         target_triple="${target_arch}-apple-darwin"
+        if [[ "$target_arch" == "aarch64" ]]; then
+            expected_sha256="${CARGO_OUTDATED_SHA256_MACOS_ARM64:-}"
+        else
+            expected_sha256="${CARGO_OUTDATED_SHA256_MACOS_X86_64:-}"
+        fi
     else
         target_triple="${target_arch}-unknown-linux-musl"
+        if [[ "$target_arch" == "aarch64" ]]; then
+            expected_sha256="${CARGO_OUTDATED_SHA256_LINUX_AARCH64:-}"
+        else
+            expected_sha256="${CARGO_OUTDATED_SHA256_LINUX_X86_64:-}"
+        fi
     fi
 
-    version="$(github_latest_release_version kbknapp/cargo-outdated)"
-    [[ -n "$version" ]] || return 1
+    if [[ -z "$expected_sha256" ]]; then
+        log "No pinned SHA-256 digest for cargo-outdated (${target_triple}); falling back to cargo install." "WARNING"
+        return 1
+    fi
 
     url="https://github.com/kbknapp/cargo-outdated/releases/download/v${version}/cargo-outdated-${version}-${target_triple}.tar.gz"
     tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/cargo-outdated.XXXXXX")"
-    if ! curl -fsSL --retry 2 --retry-delay 3 "$url" -o "$tmp_dir/cargo-outdated.tar.gz" ||
-        ! tar -xzf "$tmp_dir/cargo-outdated.tar.gz" -C "$tmp_dir" cargo-outdated; then
+    if ! curl -fsSL --retry 2 --retry-delay 3 "$url" -o "$tmp_dir/cargo-outdated.tar.gz"; then
+        rm -rf "$tmp_dir"
+        return 1
+    fi
+
+    if command -v sha256sum > /dev/null 2>&1; then
+        actual_sha256="$(sha256sum "$tmp_dir/cargo-outdated.tar.gz" | awk '{print $1}')"
+    else
+        actual_sha256="$(shasum -a 256 "$tmp_dir/cargo-outdated.tar.gz" | awk '{print $1}')"
+    fi
+    if [[ "$actual_sha256" != "$expected_sha256" ]]; then
+        log "SHA-256 mismatch for cargo-outdated v${version} (${target_triple}): got ${actual_sha256}, expected ${expected_sha256}" "WARNING"
+        rm -rf "$tmp_dir"
+        return 1
+    fi
+
+    if ! tar -xzf "$tmp_dir/cargo-outdated.tar.gz" -C "$tmp_dir" cargo-outdated; then
         rm -rf "$tmp_dir"
         return 1
     fi
@@ -1114,7 +1191,7 @@ install_cargo_outdated_release() {
         rm -f "$dest_dir/cargo-outdated"
         return 1
     fi
-    log "cargo-outdated v${version} installed from prebuilt release." "SUCCESS"
+    log "cargo-outdated v${version} installed from SHA-256 verified prebuilt release." "SUCCESS"
 }
 
 install_rust_support() {
@@ -2575,20 +2652,38 @@ install_neovim_package() {
         local nvim_dest="$HOME/.local/bin/nvim"
 
         if [[ "$OS" == "Darwin" ]]; then
-            # macOS: download tarball (appimage is Linux-only)
+            # macOS: download tarball into a unique temp directory, extract and
+            # verify before replacing any existing installation.
             local nvim_url="https://github.com/neovim/neovim/releases/download/v${neovim_version}/nvim-macos-${arch}.tar.gz"
-            local macos_tar
-            macos_tar="$(mktemp "${TMPDIR:-/tmp}/nvim-macos.XXXXXX.tar.gz")"
-            if ! curl -fsSL "$nvim_url" -o "$macos_tar"; then
-                rm -f "$macos_tar"
-                log "Failed to download Neovim for macOS." "ERROR"
+            local macos_tmp macos_tar macos_stage nvim_extract_dir nvim_backup
+            macos_tmp="$(mktemp -d "${TMPDIR:-/tmp}/nvim-macos.XXXXXX")" || {
+                log "Failed to create temporary directory for macOS Neovim download." "ERROR"
+                return 1
+            }
+            macos_tar="$macos_tmp/nvim-macos-${arch}.tar.gz"
+            macos_stage="$macos_tmp/stage"
+            mkdir -p "$macos_stage"
+            if ! curl -fsSL "$nvim_url" -o "$macos_tar" ||
+                ! tar -xzf "$macos_tar" -C "$macos_stage" --strip-components=1 ||
+                ! "$macos_stage/bin/nvim" --version > /dev/null 2>&1; then
+                rm -rf "$macos_tmp"
+                log "Failed to download or verify Neovim for macOS." "ERROR"
                 return 1
             fi
-            local nvim_extract_dir="$HOME/.local/share/nvim-macos"
-            rm -rf "$nvim_extract_dir"
-            mkdir -p "$nvim_extract_dir"
-            tar -xzf "$macos_tar" -C "$nvim_extract_dir" --strip-components=1
-            rm -f "$macos_tar"
+            nvim_extract_dir="$HOME/.local/share/nvim-macos"
+            nvim_backup="${nvim_extract_dir}.previous.$$"
+            mkdir -p "$HOME/.local/share"
+            rm -rf "$nvim_backup"
+            if [[ -e "$nvim_extract_dir" ]]; then
+                mv "$nvim_extract_dir" "$nvim_backup"
+            fi
+            if ! mv "$macos_stage" "$nvim_extract_dir"; then
+                [[ ! -e "$nvim_backup" ]] || mv "$nvim_backup" "$nvim_extract_dir"
+                rm -rf "$macos_tmp"
+                log "Failed to replace $nvim_extract_dir." "ERROR"
+                return 1
+            fi
+            rm -rf "$nvim_backup" "$macos_tmp"
             ln -sf "$nvim_extract_dir/bin/nvim" "$nvim_dest"
         else
             local nvim_url="https://github.com/neovim/neovim/releases/download/v${neovim_version}/nvim-linux-${arch}.appimage"
@@ -2827,5 +2922,7 @@ main() {
     done
 }
 
-# Run main with the provided argument(s)
-main "$@"
+# Run main with the provided argument(s) when executed directly (not sourced)
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi
