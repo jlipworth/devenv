@@ -24,6 +24,9 @@ no_admin_mode() { [[ "$NO_ADMIN" == true ]]; }
 find_brew_bin() { return 1; }
 detect_linux_gcc_version() { echo 12; }
 get_nproc() { echo 2; }
+configure_no_admin_linux_gcc_env() {
+    log "Attempting to continue with preinstalled system dependencies already available on this machine." "WARNING"
+}
 log() {
     printf '%s\n' "$1"
     # Stop Emacs after dependency selection, before the download/build phase.
@@ -69,7 +72,7 @@ done
 # installation backend. The full-setup fixture includes only its Neovim step.
 cp "$repo_root/makefile" .
 printf '\nfull-setup:\n\t@$(MAKE) neovim\n' >> makefile
-sed '/^main "\${1:-}"$/d' "$repo_root/prereq_packages.sh" > prereq_packages.sh
+sed '/^main /d' "$repo_root/prereq_packages.sh" > prereq_packages.sh
 cat >> prereq_packages.sh << 'EOF'
 install_neovim_source() { printf '%s\n' source; }
 install_neovim_package() { printf '%s\n' package; }

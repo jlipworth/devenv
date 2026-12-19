@@ -8,8 +8,8 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
 # Version pin fallbacks. After GNU_files is located/cloned, these are refreshed from versions.conf.
-$AlacrittyVersion = "0.16.1"
-$FallbackNeovimVersion = "0.12.5"
+$AlacrittyVersion = "0.17.0"
+$FallbackNeovimVersion = "0.12.6"
 $MinimumNeovimVersion = [version]"0.12.4"
 $GnuFilesRepoUrl = "https://github.com/jlipworth/devenv.git"
 $GnuFilesBootstrapBranch = "master"
@@ -216,176 +216,6 @@ function Ensure-ProfileLine {
     }
 }
 
-function Test-FontInstalled {
-    param([Parameter(Mandatory = $true)][string[]]$Names)
-
-    $fontRegistryPaths = @(
-        "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts",
-        "HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts"
-    )
-
-    foreach ($fontRegistryPath in $fontRegistryPaths) {
-        if (-not (Test-Path $fontRegistryPath)) { continue }
-
-        $fontProperties = (Get-ItemProperty -Path $fontRegistryPath).PSObject.Properties
-        foreach ($name in $Names) {
-            if ($fontProperties.Name -match [regex]::Escape($name)) {
-                return $true
-            }
-        }
-    }
-
-    return $false
-}
-
-function Wait-ForFontInstalled {
-    param(
-        [Parameter(Mandatory = $true)][string[]]$Names,
-        [int]$TimeoutSeconds = 15,
-        [int]$PollMilliseconds = 500
-    )
-
-    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
-
-    do {
-        if (Test-FontInstalled $Names) {
-            return $true
-        }
-
-        Start-Sleep -Milliseconds $PollMilliseconds
-    } while ((Get-Date) -lt $deadline)
-
-    return (Test-FontInstalled $Names)
-}
-
-function Test-JetBrainsMonoNerdFontInstalled {
-    $fontNames = @("JetBrainsMono NFM", "JetBrainsMono Nerd Font Mono", "JetBrainsMono Nerd Font")
-    return (Test-FontInstalled $fontNames)
-}
-
-function Get-FontRegistryDisplayName {
-    param(
-        [Parameter(Mandatory = $true)][string]$FileName,
-        [Parameter(Mandatory = $true)][string]$FamilyName,
-        [Parameter(Mandatory = $true)][string]$FileNamePrefix
-    )
-
-    $style = [IO.Path]::GetFileNameWithoutExtension($FileName)
-    if ($style.StartsWith($FileNamePrefix)) {
-        $style = $style.Substring($FileNamePrefix.Length)
-    }
-
-    if (($style -eq '') -or ($style -eq 'Regular')) {
-        return "$FamilyName (TrueType)"
-    }
-
-    $styleParts = [regex]::Matches($style, '[A-Z][a-z]*') | ForEach-Object { $_.Value }
-    if ($styleParts.Count -gt 0) {
-        $style = $styleParts -join ' '
-    }
-    return "$FamilyName $style (TrueType)"
-}
-
-function Notify-FontChanged {
-    Add-Type -Namespace Win32 -Name NativeMethods -MemberDefinition @"
-[System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Auto)]
-public static extern System.IntPtr SendMessageTimeout(
-    System.IntPtr hWnd,
-    uint Msg,
-    System.IntPtr wParam,
-    string lParam,
-    uint fuFlags,
-    uint uTimeout,
-    out System.IntPtr lpdwResult);
-"@ -ErrorAction SilentlyContinue
-
-    $HWND_BROADCAST = [IntPtr]0xffff
-    $WM_FONTCHANGE = 0x001D
-    $SMTO_ABORTIFHUNG = 0x0002
-    $result = [IntPtr]::Zero
-    [Win32.NativeMethods]::SendMessageTimeout(
-        $HWND_BROADCAST,
-        $WM_FONTCHANGE,
-        [IntPtr]::Zero,
-        $null,
-        $SMTO_ABORTIFHUNG,
-        1000,
-        [ref]$result
-    ) | Out-Null
-}
-
-function Install-UserFontsFromDirectory {
-    param(
-        [Parameter(Mandatory = $true)][string]$SourceDir,
-        [Parameter(Mandatory = $true)][string[]]$Patterns,
-        [Parameter(Mandatory = $true)][string]$FamilyName,
-        [Parameter(Mandatory = $true)][string]$FileNamePrefix
-    )
-
-    if (-not (Test-Path $SourceDir)) {
-        throw "Font source directory not found: $SourceDir"
-    }
-
-    $targetDir = Join-Path $env:LOCALAPPDATA "Microsoft\Windows\Fonts"
-    $fontRegistryPath = "HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts"
-
-    if (-not (Test-Path $targetDir)) {
-        New-Item -ItemType Directory -Path $targetDir -Force | Out-Null
-    }
-    if (-not (Test-Path $fontRegistryPath)) {
-        New-Item -Path $fontRegistryPath -Force | Out-Null
-    }
-
-    $existingFontEntries = (reg query "HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts" 2>$null) |
-        Where-Object { $_ -match [regex]::Escape($FamilyName) }
-    foreach ($existingFontEntry in $existingFontEntries) {
-        if ($existingFontEntry -match '^\s+(.+?)\s+REG_SZ\s+') {
-            & reg delete "HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts" /v $Matches[1] /f | Out-Null
-        }
-    }
-
-    $fontFiles = Get-ChildItem -Path $SourceDir -File | Where-Object {
-        $fileName = $_.Name
-        $Patterns | Where-Object { $fileName -like $_ }
-    }
-
-    if (-not $fontFiles) {
-        throw "No font files matched in $SourceDir"
-    }
-
-    foreach ($fontFile in $fontFiles) {
-        $targetPath = Join-Path $targetDir $fontFile.Name
-        Copy-Item -Path $fontFile.FullName -Destination $targetPath -Force
-
-        $displayName = Get-FontRegistryDisplayName -FileName $fontFile.Name -FamilyName $FamilyName -FileNamePrefix $FileNamePrefix
-        & reg add "HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts" /v $displayName /t REG_SZ /d $fontFile.Name /f | Out-Null
-    }
-
-    Notify-FontChanged
-}
-
-function Install-JetBrainsMonoNerdFont {
-    $downloadUrl = "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip"
-    $archivePath = Join-Path $env:TEMP "JetBrainsMono.zip"
-    $extractDir = Join-Path $env:TEMP "JetBrainsMono-font"
-
-    if (Test-Path $extractDir) {
-        Remove-Item -Path $extractDir -Recurse -Force
-    }
-
-    Invoke-WebRequest -Uri $downloadUrl -OutFile $archivePath
-    Expand-Archive -Path $archivePath -DestinationPath $extractDir -Force
-
-    Install-UserFontsFromDirectory `
-        -SourceDir $extractDir `
-        -Patterns @("JetBrainsMonoNerdFontMono-*.ttf") `
-        -FamilyName "JetBrainsMono NFM" `
-        -FileNamePrefix "JetBrainsMonoNerdFontMono-"
-
-    Remove-Item -Path $archivePath -Force -ErrorAction SilentlyContinue
-    Remove-Item -Path $extractDir -Recurse -Force -ErrorAction SilentlyContinue
-}
-
 function Install-PortableGit {
     $portableDir = Join-Path $env:LOCALAPPDATA "Git\mingit"
     $portableZip = Join-Path $env:TEMP "mingit.zip"
@@ -523,15 +353,6 @@ function Get-FnmMultishellCandidatePaths {
     return Get-DirectoryCommandCandidatePaths -Directories @($env:FNM_MULTISHELL_PATH) -BinaryNames $BinaryNames -IncludeExtensionless
 }
 
-function Get-PowerShellCandidatePaths {
-    return @(
-        (Join-Path $env:ProgramFiles "PowerShell\7\pwsh.exe"),
-        (Join-Path ${env:ProgramFiles(x86)} "PowerShell\7\pwsh.exe"),
-        (Join-Path $env:LOCALAPPDATA "Programs\PowerShell\7\pwsh.exe"),
-        (Join-Path $env:LOCALAPPDATA "powershell\7\pwsh.exe")
-    ) | Where-Object { $_ }
-}
-
 function Get-CommandInfoAny {
     param([Parameter(Mandatory = $true)][string[]]$Names)
 
@@ -595,30 +416,6 @@ function Ensure-WingetBinaryInstalled {
     return $commandInfo
 }
 
-function Get-PsmuxManagedPluginNames {
-    param([Parameter(Mandatory = $true)][string]$ConfigPath)
-
-    if (-not (Test-Path $ConfigPath)) {
-        return @()
-    }
-
-    $configContent = Get-Content -Path $ConfigPath -Raw -ErrorAction SilentlyContinue
-    if (-not $configContent) {
-        return @()
-    }
-
-    $pluginNames = @()
-    $pluginMatches = [regex]::Matches($configContent, "set\s+-g\s+@plugin\s+'([^']+)'")
-    foreach ($pluginMatch in $pluginMatches) {
-        $pluginSpec = $pluginMatch.Groups[1].Value.Trim()
-        if (($pluginSpec -match '^psmux-plugins/(.+)$') -and ($pluginSpec -ne 'psmux-plugins/ppm')) {
-            $pluginNames += $Matches[1]
-        }
-    }
-
-    return $pluginNames | Select-Object -Unique
-}
-
 function Test-GnuFilesCheckoutValid {
     param([Parameter(Mandatory = $true)][string]$RepoPath)
 
@@ -630,6 +427,7 @@ function Test-GnuFilesCheckoutValid {
         ".git",
         ".psmux.conf",
         "alacritty.windows.toml",
+        "install-windows-terminal-tooling.ps1",
         "nvim"
     )
 
@@ -640,56 +438,6 @@ function Test-GnuFilesCheckoutValid {
     }
 
     return $true
-}
-
-function Test-PsmuxPluginDirectoryValid {
-    param([Parameter(Mandatory = $true)][string]$PluginPath)
-
-    if (-not (Test-Path $PluginPath)) {
-        return $false
-    }
-
-    $pluginName = Split-Path -Leaf $PluginPath
-    $entrypoints = @(
-        (Join-Path $PluginPath 'plugin.conf'),
-        (Join-Path $PluginPath "$pluginName.ps1")
-    )
-
-    foreach ($entrypoint in $entrypoints) {
-        if (Test-Path $entrypoint) {
-            return $true
-        }
-    }
-
-    return $false
-}
-
-function Repair-PsmuxPluginsFromBootstrapRepo {
-    param(
-        [Parameter(Mandatory = $true)][string]$BootstrapRepoPath,
-        [Parameter(Mandatory = $true)][string]$PluginRoot,
-        [Parameter(Mandatory = $true)][string]$ConfigPath
-    )
-
-    $pluginNames = Get-PsmuxManagedPluginNames -ConfigPath $ConfigPath
-    foreach ($pluginName in $pluginNames) {
-        $sourcePath = Join-Path $BootstrapRepoPath $pluginName
-        if (-not (Test-Path $sourcePath)) {
-            continue
-        }
-
-        $targetPath = Join-Path $PluginRoot $pluginName
-        if (Test-PsmuxPluginDirectoryValid -PluginPath $targetPath) {
-            continue
-        }
-
-        if (Test-Path $targetPath) {
-            Remove-Item -Path $targetPath -Recurse -Force -ErrorAction SilentlyContinue
-        }
-
-        Copy-Item -Path $sourcePath -Destination $targetPath -Recurse -Force
-        Write-Host "Bootstrapped plugin from monorepo: $pluginName" -ForegroundColor Green
-    }
 }
 
 function Invoke-WingetInstall {
@@ -775,22 +523,6 @@ function Test-NpmGlobalBinary {
     return $false
 }
 
-function Install-PortableAlacritty {
-    $portableDir = "$env:LOCALAPPDATA\alacritty"
-    $portableExe = Join-Path $portableDir "alacritty.exe"
-    $downloadUrl = "https://github.com/alacritty/alacritty/releases/download/v$AlacrittyVersion/Alacritty-v$AlacrittyVersion-portable.exe"
-
-    if (-not (Test-Path $portableDir)) {
-        New-Item -ItemType Directory -Path $portableDir -Force | Out-Null
-    }
-
-    if (-not (Test-Path $portableExe)) {
-        Invoke-WebRequest -Uri $downloadUrl -OutFile $portableExe
-    }
-
-    Add-UserPathOnce $portableDir
-}
-
 function Install-PortableNeovim {
     param([Parameter(Mandatory = $true)][string]$Version)
 
@@ -846,39 +578,6 @@ function Install-PortableFnm {
     Add-UserPathOnce (Split-Path -Parent $portableExe.FullName)
 
     return $portableExe.FullName
-}
-
-function Install-PortablePowerShell {
-    $portableDir = Join-Path $env:LOCALAPPDATA "powershell\7"
-    $portableZip = Join-Path $env:TEMP "powershell-win-x64.zip"
-    $releaseApiUrl = "https://api.github.com/repos/PowerShell/PowerShell/releases/latest"
-
-    $release = Invoke-RestMethod -Uri $releaseApiUrl -Headers @{
-        "User-Agent" = "GNU_files setup-dev-tools.ps1"
-    }
-
-    $asset = $release.assets | Where-Object { $_.name -match '^PowerShell-.*-win-x64\.zip$' } | Select-Object -First 1
-    if (-not $asset) {
-        throw "Could not find a Windows x64 PowerShell asset in the latest PowerShell release."
-    }
-
-    if (Test-Path $portableDir) {
-        Remove-Item -Path $portableDir -Recurse -Force
-    }
-
-    New-Item -ItemType Directory -Path $portableDir -Force | Out-Null
-    Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $portableZip
-    Expand-Archive -Path $portableZip -DestinationPath $portableDir -Force
-    Remove-Item -Path $portableZip -Force -ErrorAction SilentlyContinue
-
-    $portableExe = Join-Path $portableDir "pwsh.exe"
-    if (-not (Test-Path $portableExe)) {
-        throw "Portable PowerShell install failed: pwsh.exe was not found under $portableDir"
-    }
-
-    Add-UserPathOnce $portableDir
-
-    return $portableExe
 }
 
 Write-Host "=== Dev Tools Setup (no admin) ===" -ForegroundColor Cyan
@@ -1090,28 +789,38 @@ Write-Host "uv $uvVersion" -ForegroundColor Green
 # --- 5b. Jupyter Python tooling (via uv) ---
 Write-Host "`n[5b/10] Installing Jupyter CLI tools via uv..." -ForegroundColor Yellow
 
-foreach ($tool in @("jupytext", "ipython", "ipykernel")) {
-    $alreadyInstalled = $false
-    try {
-        $toolList = & $uvCommand.Source tool list 2>$null
-        if ($toolList -and ($toolList -match "^$tool\b")) {
-            $alreadyInstalled = $true
-        }
-    } catch {}
+$uvToolList = $null
+try {
+    $uvToolList = & $uvCommand.Source tool list 2>$null
+} catch {}
 
-    if (-not $alreadyInstalled) {
-        Write-Host "Installing $tool via uv tool install..." -ForegroundColor Yellow
-        $installArgs = @("tool", "install", $tool)
-        if ($tool -eq "ipykernel") {
-            $installArgs += @("--with", "ipython")
-        }
-        & $uvCommand.Source @installArgs
-        if ($LASTEXITCODE -ne 0) {
-            throw "uv tool install $tool failed with exit code $LASTEXITCODE."
-        }
-    } else {
-        Write-Host "$tool already installed via uv." -ForegroundColor Green
+if (-not ($uvToolList -and ($uvToolList -match '^jupytext\b'))) {
+    Write-Host "Installing jupytext via uv tool install..." -ForegroundColor Yellow
+    & $uvCommand.Source tool install jupytext
+    if ($LASTEXITCODE -ne 0) {
+        throw "uv tool install jupytext failed with exit code $LASTEXITCODE."
     }
+} else {
+    Write-Host "jupytext already installed via uv." -ForegroundColor Green
+}
+
+# ipykernel has no standalone CLI executable; inject it into the ipython tool
+# environment (matching prereq_packages.sh on macOS/Linux).
+$uvToolRoot = (& $uvCommand.Source tool dir).Trim()
+$ipythonPython = Join-Path $uvToolRoot "ipython\Scripts\python.exe"
+$hasIpykernel = $false
+if (Test-Path $ipythonPython) {
+    & $ipythonPython -c "import ipykernel" 2>$null
+    $hasIpykernel = ($LASTEXITCODE -eq 0)
+}
+if (-not $hasIpykernel) {
+    Write-Host "Installing ipython with ipykernel via uv tool install..." -ForegroundColor Yellow
+    & $uvCommand.Source tool install --force ipython --with ipykernel
+    if ($LASTEXITCODE -ne 0) {
+        throw "uv tool install ipython --with ipykernel failed with exit code $LASTEXITCODE."
+    }
+} else {
+    Write-Host "ipython (with ipykernel) already installed via uv." -ForegroundColor Green
 }
 
 $jupyterToolPaths = Get-DirectoryCommandCandidatePaths `
@@ -1190,248 +899,28 @@ $FallbackNeovimVersion = Get-VersionFromConfig -ConfigPath $versionsConfigPath -
 $MinimumNeovimVersion = [version](Get-VersionFromConfig -ConfigPath $versionsConfigPath -Name "NEOVIM_MIN_VERSION" -Fallback $MinimumNeovimVersion.ToString())
 Write-Host "Using pins from versions.conf where available: Alacritty $AlacrittyVersion, Neovim fallback $FallbackNeovimVersion, Neovim minimum $MinimumNeovimVersion" -ForegroundColor Green
 
-# --- 7. psmux + config + plugins ---
-Write-Host "`n[7/10] Installing psmux + config..." -ForegroundColor Yellow
+# --- 7-8. psmux + Alacritty + Nerd Font (delegated to shared terminal script) ---
+Write-Host "`n[7-8/10] Installing psmux + Alacritty + configs..." -ForegroundColor Yellow
 
-$psmuxWingetId = "marlocarlo.psmux"
+$terminalToolingScript = Join-Path $gnuFilesPath "install-windows-terminal-tooling.ps1"
+& $terminalToolingScript -GnuFilesPath $gnuFilesPath
+Refresh-SessionPath
 
-Add-UserPathOnce "$env:LOCALAPPDATA\Microsoft\WinGet\Links"
-Add-UserPathOnce "$env:USERPROFILE\.cargo\bin"
-
-$pwshBinary = $null
-
-try {
-    $pwshBinary = Ensure-WingetBinaryInstalled -Id "Microsoft.PowerShell" -PackagePrefix "Microsoft.PowerShell" -BinaryNames @("pwsh") -DisplayName "PowerShell 7" -ExtraCandidatePaths (Get-PowerShellCandidatePaths)
-} catch {
-    Write-Warning "WinGet did not expose a usable 'pwsh' command in this session. Falling back to portable PowerShell. Error: $($_.Exception.Message)"
-    $portablePwshExe = Install-PortablePowerShell
-    $pwshBinary = Wait-ForCommandInfo -Names @("pwsh") -CandidatePaths @($portablePwshExe) -TimeoutSeconds 20
-    if (-not $pwshBinary) {
-        throw "PowerShell 7 install failed. Neither winget nor the portable fallback produced a usable 'pwsh' command."
-    }
-}
-
-$psmuxCandidatePaths = @(
-    @(Get-WingetLinkCandidatePaths -BinaryNames @("psmux", "tmux"))
-    @(Get-DirectoryCommandCandidatePaths -Directories @("$env:USERPROFILE\.cargo\bin") -BinaryNames @("psmux", "tmux") -IncludeExtensionless)
-)
-$psmuxInstalledBinary = Find-WingetInstalledBinary -PackagePrefix $psmuxWingetId -BinaryNames @("psmux", "tmux")
-if ($psmuxInstalledBinary) {
-    Add-UserPathOnce (Split-Path -Parent $psmuxInstalledBinary)
-    $psmuxCandidatePaths += $psmuxInstalledBinary
-}
-
-$psmuxBinary = Wait-ForCommandInfo -Names @("psmux", "tmux") -CandidatePaths $psmuxCandidatePaths -TimeoutSeconds 2
-
-if (-not $psmuxBinary) {
-    $psmuxInstalled = Invoke-WingetInstall -Id $psmuxWingetId -UserScope
-    if (-not $psmuxInstalled) {
-        if (-not (Test-WingetPackageInstalled $psmuxWingetId)) {
-            throw "psmux install failed via winget."
-        }
-
-        Write-Host "psmux is already installed via winget; continuing." -ForegroundColor Yellow
-    }
-
-    $psmuxInstalledBinary = Find-WingetInstalledBinary -PackagePrefix $psmuxWingetId -BinaryNames @("psmux", "tmux")
-    if ($psmuxInstalledBinary) {
-        Add-UserPathOnce (Split-Path -Parent $psmuxInstalledBinary)
-        $psmuxCandidatePaths += $psmuxInstalledBinary
-    }
-
-    $psmuxBinary = Wait-ForCommandInfo -Names @("psmux", "tmux") -CandidatePaths $psmuxCandidatePaths -TimeoutSeconds 25
-}
-
-if (-not $psmuxBinary) {
-    Write-Warning "psmux was installed, but neither 'psmux' nor its tmux alias is on PATH in this session yet. Restart PowerShell if needed."
-} else {
+$psmuxCommand = Get-CommandInfoAny -Names @("psmux", "tmux")
+if ($psmuxCommand) {
     try {
-        $psmuxVersion = (& $psmuxBinary.Source --version | Select-Object -First 1).Trim()
+        $psmuxVersion = (& $psmuxCommand.Source --version | Select-Object -First 1).Trim()
     } catch {
         $psmuxVersion = "installed"
     }
-    Write-Host "psmux: $psmuxVersion" -ForegroundColor Green
 }
 
-$psmuxSourcePath = Join-Path $gnuFilesPath ".psmux.conf"
-$psmuxTargetPath = "$env:USERPROFILE\.psmux.conf"
-$psmuxPluginRoot = "$env:USERPROFILE\.psmux\plugins"
-$ppmTargetPath = Join-Path $psmuxPluginRoot 'ppm'
-
-if (Test-Path $psmuxSourcePath) {
-    if (Test-Path $psmuxTargetPath) {
-        $existingPsmuxConfig = Get-Content -Path $psmuxTargetPath -Raw -ErrorAction SilentlyContinue
-        if ($existingPsmuxConfig -and -not $existingPsmuxConfig.StartsWith("# Managed by setup-dev-tools.ps1")) {
-            $backupPath = "${psmuxTargetPath}.backup_$(Get-Date -Format 'yyyyMMddHHmmss')"
-            Copy-Item -Path $psmuxTargetPath -Destination $backupPath -Force
-            Write-Host "Existing psmux config backed up to $backupPath" -ForegroundColor Yellow
-        }
-    }
-
-    $managedHeader = "# Managed by setup-dev-tools.ps1 from GNU_files/.psmux.conf`r`n"
-    $psmuxConfig = $managedHeader + (Get-Content -Path $psmuxSourcePath -Raw)
-    Set-Content -Path $psmuxTargetPath -Value $psmuxConfig -NoNewline
-    Write-Host "psmux config written: $psmuxTargetPath" -ForegroundColor Green
-} else {
-    Write-Warning "psmux config source path not found: $psmuxSourcePath"
-}
-
-if (-not (Test-Path $psmuxPluginRoot)) {
-    New-Item -ItemType Directory -Path $psmuxPluginRoot -Force | Out-Null
-}
-
-$ppmBootstrapRepo = Join-Path $env:TEMP "psmux-plugins-bootstrap"
-if (Test-Path $ppmBootstrapRepo) {
-    Remove-Item -Path $ppmBootstrapRepo -Recurse -Force
-}
-
-git clone https://github.com/psmux/psmux-plugins.git $ppmBootstrapRepo
-if ($LASTEXITCODE -ne 0) {
-    throw "Failed to clone psmux plugin bootstrap repository."
-}
-
-if (Test-Path $ppmTargetPath) {
-    Remove-Item -Path $ppmTargetPath -Recurse -Force
-}
-Copy-Item -Path (Join-Path $ppmBootstrapRepo 'ppm') -Destination $ppmTargetPath -Recurse -Force
-Write-Host "PPM bootstrapped to $ppmTargetPath" -ForegroundColor Green
-
-Repair-PsmuxPluginsFromBootstrapRepo -BootstrapRepoPath $ppmBootstrapRepo -PluginRoot $psmuxPluginRoot -ConfigPath $psmuxTargetPath
-
-$ppmInstallScript = Join-Path $ppmTargetPath 'scripts\install_plugins.ps1'
-if (Test-Path $ppmInstallScript) {
-    & $pwshBinary.Source -NoProfile -File $ppmInstallScript
-    if ($LASTEXITCODE -ne 0) {
-        Write-Warning "PPM plugin install reported exit code $LASTEXITCODE. You can retry inside psmux with Prefix + I."
-    } else {
-        Write-Host "psmux plugins installed from .psmux.conf" -ForegroundColor Green
-    }
-} else {
-    Write-Warning "PPM install script not found at $ppmInstallScript"
-}
-
-Repair-PsmuxPluginsFromBootstrapRepo -BootstrapRepoPath $ppmBootstrapRepo -PluginRoot $psmuxPluginRoot -ConfigPath $psmuxTargetPath
-
-if (Test-Path $ppmBootstrapRepo) {
-    Remove-Item -Path $ppmBootstrapRepo -Recurse -Force
-}
-
-# --- 8. Alacritty ---
-Write-Host "`n[8/10] Installing Alacritty..." -ForegroundColor Yellow
-
-Add-UserPathOnce "$env:LOCALAPPDATA\alacritty"
-
-if (-not (Test-CommandExists "alacritty")) {
-    $alacrittyInstalled = Invoke-WingetInstall -Id "Alacritty.Alacritty" -UserScope
-    $alacrittyWingetExitCode = $LASTEXITCODE
-    Add-UserPathOnce "$env:LOCALAPPDATA\Microsoft\WinGet\Links"
-
-    $alacrittyCommand = Wait-ForCommandInfo -Names @("alacritty") -CandidatePaths @(
-        (Join-Path "$env:LOCALAPPDATA\alacritty" "alacritty.exe")
-    ) -TimeoutSeconds 10
-
-    if (-not $alacrittyCommand) {
-        if ($alacrittyInstalled) {
-            Write-Host "winget did not leave an 'alacritty' command available, falling back to portable Alacritty..." -ForegroundColor Yellow
-        } else {
-            Write-Host "winget install failed (exit code $alacrittyWingetExitCode), falling back to portable Alacritty..." -ForegroundColor Yellow
-        }
-        Install-PortableAlacritty
-    }
-}
-
-Add-UserPathOnce "$env:LOCALAPPDATA\Microsoft\WinGet\Links"
-Add-UserPathOnce "$env:LOCALAPPDATA\alacritty"
-
-$alacrittyCommand = Wait-ForCommandInfo -Names @("alacritty") -CandidatePaths @(
-    (Join-Path "$env:LOCALAPPDATA\alacritty" "alacritty.exe")
-) -TimeoutSeconds 15
-if (-not $alacrittyCommand) {
-    throw "Alacritty install failed. Neither winget nor the portable fallback produced an 'alacritty' command."
-}
-
-$alacrittySourcePath = Join-Path $gnuFilesPath "alacritty.windows.toml"
-$alacrittyConfigDir = "$env:APPDATA\alacritty"
-$alacrittyConfigPath = "$alacrittyConfigDir\alacritty.toml"
-
-if (Test-Path $alacrittySourcePath) {
-    if (-not (Test-Path $alacrittyConfigDir)) {
-        New-Item -ItemType Directory -Path $alacrittyConfigDir -Force | Out-Null
-    }
-
-    $alacrittyConfig = Get-Content -Path $alacrittySourcePath -Raw
-
-    $mesloFontInstalled = Test-FontInstalled @("MesloLGM Nerd Font Mono")
-    $jetBrainsMonoNerdInstalled = Test-JetBrainsMonoNerdFontInstalled
-
-    if ((-not $mesloFontInstalled) -and (-not $jetBrainsMonoNerdInstalled)) {
-        Write-Host "MesloLGM Nerd Font Mono not found. Installing JetBrainsMono Nerd Font..." -ForegroundColor Yellow
-        $fontInstalled = Invoke-WingetInstall -Id "DEVCOM.JetBrainsMonoNerdFont" -UserScope
-
-        if ($fontInstalled) {
-            $jetBrainsMonoNerdInstalled = Wait-ForFontInstalled @("JetBrainsMono NFM", "JetBrainsMono Nerd Font Mono", "JetBrainsMono Nerd Font") -TimeoutSeconds 20
-        }
-
-        if (-not $jetBrainsMonoNerdInstalled) {
-            if (-not $fontInstalled) {
-                Write-Warning "JetBrainsMono Nerd Font install failed via winget. Falling back to direct user-font install."
-            } else {
-                Write-Warning "JetBrainsMono Nerd Font was not detected after winget install. Falling back to direct user-font install."
-            }
-
-            try {
-                Install-JetBrainsMonoNerdFont
-                $jetBrainsMonoNerdInstalled = Wait-ForFontInstalled @("JetBrainsMono NFM", "JetBrainsMono Nerd Font Mono", "JetBrainsMono Nerd Font") -TimeoutSeconds 20
-            } catch {
-                Write-Warning "Direct JetBrainsMono Nerd Font install failed: $($_.Exception.Message)"
-            }
-
-            if (-not $jetBrainsMonoNerdInstalled) {
-                $jetBrainsMonoFontFiles = Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA "Microsoft\Windows\Fonts") -Filter "JetBrainsMonoNerdFontMono-*.ttf" -ErrorAction SilentlyContinue
-                if ($jetBrainsMonoFontFiles) {
-                    Write-Warning "JetBrainsMono Nerd Font files were copied, but Windows has not reported the font as installed yet. A sign-out or reboot may be required before Alacritty can use it."
-                }
-            }
-        }
-
-    }
-
-    if (-not $mesloFontInstalled) {
-        if ($jetBrainsMonoNerdInstalled) {
-            $alacrittyConfig = $alacrittyConfig -replace 'family = "MesloLGM Nerd Font Mono"', 'family = "JetBrainsMono NFM"'
-            Write-Host "Using JetBrainsMono NFM in Alacritty config." -ForegroundColor Green
-        } else {
-            $alacrittyConfig = $alacrittyConfig -replace 'family = "MesloLGM Nerd Font Mono"', 'family = "Cascadia Mono"'
-            Write-Warning "No preferred Nerd Font was found. Using Cascadia Mono in Alacritty config."
-        }
-    }
-
-    $alacrittySourceName = Split-Path -Leaf $alacrittySourcePath
-    $managedHeader = "# Managed by setup-dev-tools.ps1 from GNU_files/$alacrittySourceName`r`n"
-    $alacrittyConfig = $managedHeader + $alacrittyConfig
-
-    if (Test-Path $alacrittyConfigPath) {
-        $existingAlacrittyConfig = Get-Content -Path $alacrittyConfigPath -Raw -ErrorAction SilentlyContinue
-        if ($existingAlacrittyConfig -and -not $existingAlacrittyConfig.StartsWith("# Managed by setup-dev-tools.ps1")) {
-            $backupPath = "${alacrittyConfigPath}.backup_$(Get-Date -Format 'yyyyMMddHHmmss')"
-            Copy-Item -Path $alacrittyConfigPath -Destination $backupPath -Force
-            Write-Host "Existing Alacritty config backed up to $backupPath" -ForegroundColor Yellow
-        }
-    }
-
-    Set-Content -Path $alacrittyConfigPath -Value $alacrittyConfig -NoNewline
-    Write-Host "Alacritty config written: $alacrittyConfigPath" -ForegroundColor Green
-} else {
-    Write-Warning "Alacritty config source path not found: $alacrittySourcePath"
-}
-
+$alacrittyCommand = Get-CommandInfoAny -Names @("alacritty")
 try {
-    $alacrittyVersion = (& $alacrittyCommand.Source --version).Trim()
+    $alacrittyVersion = if ($alacrittyCommand) { (& $alacrittyCommand.Source --version).Trim() } else { "installed" }
 } catch {
     $alacrittyVersion = "installed"
 }
-
-Write-Host "Alacritty: $alacrittyVersion" -ForegroundColor Green
 
 # --- 9. Neovim ---
 Write-Host "`n[9/10] Installing Neovim..." -ForegroundColor Yellow

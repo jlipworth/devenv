@@ -52,89 +52,6 @@ fi
 log "Neovim target version: ${NEOVIM_VERSION} (source: ${NEOVIM_VERSION_SOURCE})"
 log "Neovim minimum version: ${NEOVIM_MIN_VERSION} (source: ${NEOVIM_MIN_VERSION_SOURCE})"
 
-set_brew_toolchain_env() {
-    local brew_prefix
-    brew_prefix="$(brew --prefix)"
-    export PATH="${brew_prefix}/bin:${brew_prefix}/sbin:$PATH"
-    export PKG_CONFIG_PATH="${brew_prefix}/lib/pkgconfig:${brew_prefix}/share/pkgconfig:${PKG_CONFIG_PATH:-}"
-
-    local binutils_prefix
-    binutils_prefix="$(brew --prefix binutils 2> /dev/null || true)"
-    if [[ -n "$binutils_prefix" && -d "$binutils_prefix" ]]; then
-        if [[ -d "${binutils_prefix}/libexec/gnubin" ]]; then
-            export PATH="${binutils_prefix}/libexec/gnubin:$PATH"
-        elif [[ -d "${binutils_prefix}/bin" ]]; then
-            export PATH="${binutils_prefix}/bin:$PATH"
-        fi
-        log "binutils tools configured from: $binutils_prefix"
-    fi
-
-    # macOS must build Neovim with Apple Clang: Apple SDK headers (e.g.
-    # CoreServices' MDItem.h) use Clang block syntax (^) that Homebrew GCC
-    # cannot parse. Forcing CC=gcc-* there breaks the build, so only adopt the
-    # Homebrew GCC toolchain off Darwin (i.e. for Linuxbrew).
-    if [[ "$OS" == "Darwin" ]]; then
-        log "Using Apple Clang toolchain on macOS (skipping Homebrew GCC override)."
-        return 0
-    fi
-
-    local gcc_prefix latest_gcc_executable gcc_major
-    gcc_prefix="$(brew --prefix gcc 2> /dev/null || true)"
-    latest_gcc_executable="$(ls -1 "${brew_prefix}"/bin/gcc-[0-9]* 2> /dev/null | sort -V | tail -n 1 || true)"
-    if [[ -n "$latest_gcc_executable" ]]; then
-        gcc_major="$("$latest_gcc_executable" -dumpversion | cut -d. -f1)"
-        export CC="gcc-${gcc_major}"
-        export CXX="g++-${gcc_major}"
-        if [[ -n "$gcc_prefix" && -d "${gcc_prefix}/lib/gcc/${gcc_major}" ]]; then
-            export LIBRARY_PATH="${gcc_prefix}/lib/gcc/${gcc_major}:${LIBRARY_PATH:-}"
-            export LD_LIBRARY_PATH="${gcc_prefix}/lib/gcc/${gcc_major}:${LD_LIBRARY_PATH:-}"
-        fi
-        log "Using compiler: CC=$CC, CXX=$CXX"
-    fi
-}
-
-configure_no_admin_linux_env() {
-    local gcc_version arch gcc_arch gcc_lib_path
-
-    log "Homebrew not found and NO_ADMIN=true, so automatic dependency installation is disabled." "WARNING"
-    log "Attempting to continue with preinstalled system dependencies already available on this machine." "WARNING"
-    log "If configure fails, install or expose Linuxbrew first, or preinstall the Neovim build dependencies through your admin-approved path." "WARNING"
-
-    gcc_version="$(detect_linux_gcc_version)"
-
-    if command -v "gcc-${gcc_version}" &> /dev/null; then
-        export CC="gcc-${gcc_version}"
-    elif command -v gcc &> /dev/null; then
-        export CC="gcc"
-    fi
-
-    if command -v "g++-${gcc_version}" &> /dev/null; then
-        export CXX="g++-${gcc_version}"
-    elif command -v g++ &> /dev/null; then
-        export CXX="g++"
-    fi
-
-    if [[ -n "${CC:-}" || -n "${CXX:-}" ]]; then
-        log "Using preinstalled compiler toolchain: CC=${CC:-unset}, CXX=${CXX:-unset}"
-    fi
-
-    arch="$(dpkg --print-architecture 2> /dev/null || uname -m)"
-    case "$arch" in
-        amd64 | x86_64) gcc_arch="x86_64-linux-gnu" ;;
-        arm64 | aarch64) gcc_arch="aarch64-linux-gnu" ;;
-        *) gcc_arch="$arch" ;;
-    esac
-
-    gcc_lib_path="/usr/lib/gcc/${gcc_arch}/${gcc_version}"
-    if [[ -d "$gcc_lib_path" ]]; then
-        export LD_LIBRARY_PATH="${gcc_lib_path}:${LD_LIBRARY_PATH:-}"
-        export LIBRARY_PATH="${gcc_lib_path}:${LIBRARY_PATH:-}"
-        export CPATH="${gcc_lib_path}/include:${CPATH:-}"
-        export PKG_CONFIG_PATH="${gcc_lib_path}/pkgconfig:${PKG_CONFIG_PATH:-}"
-        log "Using preinstalled GCC library path: $gcc_lib_path"
-    fi
-}
-
 # nvim-treesitter compiles grammars with the tree-sitter CLI. macOS and the
 # Linuxbrew path get it from brewfiles/Brewfile.neovim-build; this covers the
 # remaining Linux paths.
@@ -190,14 +107,14 @@ ensure_build_dependencies() {
                 log "No compiler detected after Brewfile install; installing gcc via Linuxbrew…"
                 brew install gcc
             fi
-            set_brew_toolchain_env
+            configure_brew_toolchain_env true
             ensure_tree_sitter_cli
             log "Dependencies installed via Linuxbrew successfully" "SUCCESS"
             return 0
         fi
 
         if no_admin_mode; then
-            configure_no_admin_linux_env
+            configure_no_admin_linux_gcc_env "Neovim"
             return 0
         fi
 
@@ -232,7 +149,8 @@ ensure_build_dependencies() {
 
         log "Installing Neovim source-build dependencies on macOS via Brewfile…"
         brew bundle --file="$GNU_DIR/brewfiles/Brewfile.neovim-build"
-        set_brew_toolchain_env
+        # macOS must build Neovim with Apple Clang (SDK headers use Clang blocks).
+        configure_brew_toolchain_env false
         log "Dependencies installed successfully" "SUCCESS"
         return 0
     fi
@@ -318,12 +236,7 @@ build_configured_neovim() {
 }
 
 installed_prefix_version() {
-    if [[ ! -x "$NEOVIM_PREFIX/bin/nvim" ]]; then
-        return 1
-    fi
-
-    "$NEOVIM_PREFIX/bin/nvim" --version 2> /dev/null |
-        head -1 | sed -E 's/^NVIM v([0-9]+(\.[0-9]+){1,2}).*/\1/'
+    extract_neovim_version "$NEOVIM_PREFIX/bin/nvim"
 }
 
 # Returns 0 when the pinned Neovim is already installed and the expensive
@@ -453,7 +366,7 @@ if [[ ! -x "$NEOVIM_PREFIX/bin/nvim" ]]; then
     exit 1
 fi
 
-installed_version="$("$NEOVIM_PREFIX/bin/nvim" --version | head -1 | sed -E 's/^NVIM v([0-9]+(\.[0-9]+){1,2}).*/\1/')"
+installed_version="$(extract_neovim_version "$NEOVIM_PREFIX/bin/nvim" || true)"
 if [[ -z "$installed_version" ]]; then
     log "Installed Neovim exists, but its version could not be determined." "ERROR"
     exit 1

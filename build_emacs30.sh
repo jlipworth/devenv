@@ -105,25 +105,7 @@ elif [[ "$OS" == "Linux" ]]; then
         log "Installing dependencies on Linux via Linuxbrew (no sudo required)…"
         brew bundle --file="$GNU_DIR/brewfiles/Brewfile.emacs-30"
 
-        # Ensure Homebrew binaries and libraries are discoverable
-        BREW_PREFIX="$(brew --prefix)"
-        export PATH="${BREW_PREFIX}/bin:${BREW_PREFIX}/sbin:$PATH"
-
-        # pkg-config needs to find brew-installed libraries
-        export PKG_CONFIG_PATH="${BREW_PREFIX}/lib/pkgconfig:${BREW_PREFIX}/share/pkgconfig:${PKG_CONFIG_PATH:-}"
-
-        # Prefer Homebrew binutils when available so Homebrew GCC uses a
-        # matching assembler/linker toolchain on Linux. This avoids newer GCC
-        # emitting directives unsupported by older system binutils.
-        BINUTILS_PREFIX="$(brew --prefix binutils 2> /dev/null || true)"
-        if [[ -n "$BINUTILS_PREFIX" && -d "$BINUTILS_PREFIX" ]]; then
-            if [[ -d "${BINUTILS_PREFIX}/libexec/gnubin" ]]; then
-                export PATH="${BINUTILS_PREFIX}/libexec/gnubin:$PATH"
-            elif [[ -d "${BINUTILS_PREFIX}/bin" ]]; then
-                export PATH="${BINUTILS_PREFIX}/bin:$PATH"
-            fi
-            log "binutils tools configured from: $BINUTILS_PREFIX"
-        fi
+        configure_brew_toolchain_env true
 
         # ncurses is keg-only; explicitly expose its headers and libs
         NCURSES_PREFIX="$(brew --prefix ncurses 2> /dev/null || true)"
@@ -142,67 +124,12 @@ elif [[ "$OS" == "Linux" ]]; then
             log "libgccjit paths configured: $LIBGCCJIT_PREFIX"
         fi
 
-        # Use brew's gcc
-        BREW_GCC="$(brew --prefix gcc)"
-        LATEST_GCC_EXECUTABLE=$(ls -1 "${BREW_PREFIX}"/bin/gcc-[0-9]* 2> /dev/null | sort -V | tail -n 1)
-        if [[ -n "$LATEST_GCC_EXECUTABLE" ]]; then
-            GCC_MAJOR=$("$LATEST_GCC_EXECUTABLE" -dumpversion | cut -d. -f1)
-            export CC="gcc-${GCC_MAJOR}"
-            export CXX="g++-${GCC_MAJOR}"
-            # Add gcc lib path
-            if [[ -d "${BREW_GCC}/lib/gcc/${GCC_MAJOR}" ]]; then
-                export LIBRARY_PATH="${BREW_GCC}/lib/gcc/${GCC_MAJOR}:${LIBRARY_PATH:-}"
-                export LD_LIBRARY_PATH="${BREW_GCC}/lib/gcc/${GCC_MAJOR}:${LD_LIBRARY_PATH:-}"
-            fi
-        else
-            export CC="gcc"
-            export CXX="g++"
-        fi
-        log "Using compiler: CC=$CC, CXX=$CXX"
         log "Dependencies installed via Linuxbrew successfully" "SUCCESS"
 
     else
         # Fallback: apt-based installation (requires sudo)
         if no_admin_mode; then
-            log "Homebrew not found and NO_ADMIN=true, so system package installation is disabled." "WARNING"
-            log "Attempting to continue with preinstalled system dependencies already available on this machine." "WARNING"
-            log "If configure fails, install or expose Linuxbrew first, or preinstall the Emacs build dependencies through your admin-approved path." "WARNING"
-
-            if [[ "$GCC_VERSION" == "auto" || -z "$GCC_VERSION" ]]; then
-                GCC_VERSION=$(detect_linux_gcc_version)
-            fi
-
-            if command -v "gcc-${GCC_VERSION}" &> /dev/null; then
-                export CC="gcc-${GCC_VERSION}"
-            elif command -v gcc &> /dev/null; then
-                export CC="gcc"
-            fi
-
-            if command -v "g++-${GCC_VERSION}" &> /dev/null; then
-                export CXX="g++-${GCC_VERSION}"
-            elif command -v g++ &> /dev/null; then
-                export CXX="g++"
-            fi
-
-            if [[ -n "${CC:-}" || -n "${CXX:-}" ]]; then
-                log "Using preinstalled compiler toolchain: CC=${CC:-unset}, CXX=${CXX:-unset}"
-            fi
-
-            ARCH=$(dpkg --print-architecture 2> /dev/null || uname -m)
-            case "$ARCH" in
-                amd64 | x86_64) GCC_ARCH="x86_64-linux-gnu" ;;
-                arm64 | aarch64) GCC_ARCH="aarch64-linux-gnu" ;;
-                *) GCC_ARCH="$ARCH" ;;
-            esac
-
-            GCC_LIB_PATH="/usr/lib/gcc/${GCC_ARCH}/${GCC_VERSION}"
-            if [[ -d "$GCC_LIB_PATH" ]]; then
-                export LD_LIBRARY_PATH="${GCC_LIB_PATH}:${LD_LIBRARY_PATH:-}"
-                export LIBRARY_PATH="${GCC_LIB_PATH}:${LIBRARY_PATH:-}"
-                export CPATH="${GCC_LIB_PATH}/include:${CPATH:-}"
-                export PKG_CONFIG_PATH="${GCC_LIB_PATH}/pkgconfig:${PKG_CONFIG_PATH:-}"
-                log "Using preinstalled GCC library path: $GCC_LIB_PATH"
-            fi
+            configure_no_admin_linux_gcc_env "Emacs" "${GCC_VERSION:-}"
         else
             log "Homebrew not found, falling back to apt (requires sudo)…" "WARNING"
 

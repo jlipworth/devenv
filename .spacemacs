@@ -751,20 +751,24 @@ See the header of this file for more information."
                        native-comp-driver-options))))))
 
   ;; Homebrew's LLVM is keg-only on macOS, so GUI/daemon Emacs may not see
-  ;; tools such as lldb-dap on PATH. Add the LLVM bin directory to Emacs' PATH
-  ;; instead of overriding dap-lldb-debug-program; dap-mode now probes for
-  ;; lldb-dap/lldb-vscode itself.
+  ;; tools such as lldb-dap on PATH. Check the standard Homebrew opt symlinks
+  ;; first to avoid spawning a ~300ms `brew --prefix` subprocess on every start.
   (when (eq system-type 'darwin)
-    (let* ((brew (or (executable-find "brew")
-                     (and (file-executable-p "/opt/homebrew/bin/brew")
-                          "/opt/homebrew/bin/brew")))
-           (llvm-prefix (and brew
+    (let* ((llvm-bin
+            (or (seq-find #'file-directory-p
+                          '("/opt/homebrew/opt/llvm/bin"
+                            "/usr/local/opt/llvm/bin"))
+                (let* ((brew (or (executable-find "brew")
+                                 (and (file-executable-p "/opt/homebrew/bin/brew")
+                                      "/opt/homebrew/bin/brew")))
+                       (llvm-prefix
+                        (and brew
                              (string-trim
                               (shell-command-to-string
-                               (concat brew " --prefix llvm 2>/dev/null")))))
-           (llvm-bin (and llvm-prefix
-                          (not (string-empty-p llvm-prefix))
-                          (expand-file-name "bin" llvm-prefix))))
+                               (concat brew " --prefix llvm 2>/dev/null"))))))
+                  (and llvm-prefix
+                       (not (string-empty-p llvm-prefix))
+                       (expand-file-name "bin" llvm-prefix))))))
       (when (and llvm-bin (file-directory-p llvm-bin))
         (add-to-list 'exec-path llvm-bin)
         (setenv "PATH" (concat llvm-bin path-separator (or (getenv "PATH") "")))))))
@@ -900,7 +904,7 @@ before packages are loaded."
   (setq js2-mode-show-strict-warnings nil)
   (setq js2-mode-show-parse-errors nil)
 
-  ;; Start with whole-frame zoomed in by 2 steps (see jal-functions.el).
+  ;; Start with whole-frame zoomed in (see `jal-startup-frame-zoom-steps' in jal-functions.el).
   (jal/apply-startup-frame-zoom)
 
   ;; WSL2 SSH agent fix (defined in jal-functions.el)

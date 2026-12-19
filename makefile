@@ -53,15 +53,17 @@ verify-fonts:
 	@python3 ./bundled_fonts.py verify $(if $(filter true,$(CI)),--skip-icons,)
 
 
-# System prerequisite installations
+# System prerequisite installations (batched in one shell invocation to share
+# package-index refresh and avoid repeated shell/nvm bootstrap overhead)
 system-prereq:
 	@echo "Installing general system prerequisites..."
-	@./prereq_packages.sh install_wsl_utils
-	@./prereq_packages.sh install_homebrew
-	@./prereq_packages.sh install_cli_tools
-	@./prereq_packages.sh install_git_credential
-	@./prereq_packages.sh install_askpass
-	@./prereq_packages.sh install_nodejs
+	@./prereq_packages.sh \
+		install_wsl_utils \
+		install_homebrew \
+		install_cli_tools \
+		install_git_credential \
+		install_askpass \
+		install_nodejs
 
 # Need to see if wsl path adjustment is really what is wanted
 # @./prereq_packages.sh setup_wsl_config

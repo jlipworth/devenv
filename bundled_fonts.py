@@ -16,7 +16,13 @@ ICONS = ("all-the-icons.ttf", "file-icons.ttf", "fontawesome.ttf",
 
 
 def digest(path: Path) -> bytes:
-    return hashlib.sha256(path.read_bytes()).digest()
+    with path.open("rb") as handle:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(handle, "sha256").digest()
+        hasher = hashlib.sha256()
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            hasher.update(chunk)
+        return hasher.digest()
 
 
 def inventory(source: Path) -> list[Path]:
@@ -35,28 +41,49 @@ def inventory(source: Path) -> list[Path]:
     return list(names.values())
 
 
-def install(fonts: list[Path], destination: Path) -> None:
+def _same_content(source: Path, target: Path, source_digest: bytes) -> bool:
+    if not target.is_file() or target.stat().st_size != source.stat().st_size:
+        return False
+    return digest(target) == source_digest
+
+
+def install(fonts: list[Path], destination: Path, digests: dict[Path, bytes] | None = None) -> set[Path]:
     destination.mkdir(parents=True, exist_ok=True)
+    verified: set[Path] = set()
     for source in fonts:
+        source_digest = digests[source] if digests is not None else digest(source)
         target = destination / source.name
-        if target.is_file() and digest(target) == digest(source):
+        if _same_content(source, target, source_digest):
+            verified.add(source)
             continue
         fd, staging = tempfile.mkstemp(prefix=".font-install-", dir=destination)
         os.close(fd)
         try:
             shutil.copy2(source, staging)
-            if digest(Path(staging)) != digest(source):
+            if digest(Path(staging)) != source_digest:
                 raise ValueError(f"copied font differs from source: {source.name}")
             os.replace(staging, target)
+            verified.add(source)
         finally:
             Path(staging).unlink(missing_ok=True)
+    return verified
 
 
-def verify(fonts: list[Path], destination: Path, *, icons: bool) -> None:
+def verify(
+    fonts: list[Path],
+    destination: Path,
+    *,
+    icons: bool,
+    digests: dict[Path, bytes] | None = None,
+    verified: set[Path] | None = None,
+) -> None:
     failures = []
     for source in fonts:
+        if verified is not None and source in verified:
+            continue
+        source_digest = digests[source] if digests is not None else digest(source)
         target = destination / source.name
-        if not target.is_file() or digest(target) != digest(source):
+        if not _same_content(source, target, source_digest):
             failures.append(f"missing or mismatched bundled font: {source.name}")
     if icons:
         for name in ICONS:
@@ -77,13 +104,15 @@ def main() -> int:
     destination = args.destination or Path.home() / ("Library/Fonts" if platform.system() == "Darwin" else ".fonts")
     try:
         fonts = inventory(args.source)
+        if args.mode == "install" and os.environ.get("DRY_RUN") == "1":
+            print(f"DRY-RUN: install and verify {len(fonts)} bundled fonts at {destination}")
+            return 0
+        digests = {font: digest(font) for font in fonts}
+        verified: set[Path] | None = None
         if args.mode == "install":
-            if os.environ.get("DRY_RUN") == "1":
-                print(f"DRY-RUN: install and verify {len(fonts)} bundled fonts at {destination}")
-                return 0
-            install(fonts, destination)
+            verified = install(fonts, destination, digests=digests)
         icons = args.mode == "verify" and not args.skip_icons
-        verify(fonts, destination, icons=icons)
+        verify(fonts, destination, icons=icons, digests=digests, verified=verified)
     except (OSError, ValueError) as error:
         print(f"FAIL: fonts: {error}", file=sys.stderr)
         return 1

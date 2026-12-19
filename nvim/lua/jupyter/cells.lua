@@ -6,45 +6,17 @@ local M = {}
 -- A line like `# %` (single percent) is NOT a cell marker and must not match.
 M.MARKER = "^# %%%%"
 
--- Return the Lua pattern-matched marker start line at or above `line`.
--- If no marker is found, returns 1 (implicit first cell).
-function M.cell_start(bufnr, line)
-  for i = line, 1, -1 do
-    local l = vim.api.nvim_buf_get_lines(bufnr, i - 1, i, false)[1]
-    if l and l:match(M.MARKER) then
-      return i
-    end
-  end
-  return 1
-end
-
--- Return the last line of the cell that contains `line`.
--- If no subsequent marker exists, returns the final line of the buffer.
-function M.cell_end(bufnr, line)
-  local total = vim.api.nvim_buf_line_count(bufnr)
-  for i = line + 1, total do
-    local l = vim.api.nvim_buf_get_lines(bufnr, i - 1, i, false)[1]
-    if l and l:match(M.MARKER) then
-      return i - 1
-    end
-  end
-  return total
-end
-
--- Return (start, end) line numbers for the cell containing `line`.
--- Uses current cursor line if `line` is nil.
-function M.current_cell_range(bufnr, line)
-  line = line or vim.api.nvim_win_get_cursor(0)[1]
-  return M.cell_start(bufnr, line), M.cell_end(bufnr, line)
-end
-
 -- Find the next marker line strictly after `line`, or nil.
 function M.find_next_marker(bufnr, line)
   local total = vim.api.nvim_buf_line_count(bufnr)
-  for i = line + 1, total do
-    local l = vim.api.nvim_buf_get_lines(bufnr, i - 1, i, false)[1]
-    if l and l:match(M.MARKER) then
-      return i
+  if line >= total then
+    return nil
+  end
+  local start_idx = math.max(line, 0)
+  local lines = vim.api.nvim_buf_get_lines(bufnr, start_idx, total, false)
+  for offset, l in ipairs(lines) do
+    if l:match(M.MARKER) then
+      return start_idx + offset
     end
   end
   return nil
@@ -52,13 +24,40 @@ end
 
 -- Find the previous marker line strictly before `line`, or nil.
 function M.find_prev_marker(bufnr, line)
-  for i = line - 1, 1, -1 do
-    local l = vim.api.nvim_buf_get_lines(bufnr, i - 1, i, false)[1]
-    if l and l:match(M.MARKER) then
+  local stop = math.min(line - 1, vim.api.nvim_buf_line_count(bufnr))
+  if stop < 1 then
+    return nil
+  end
+  local lines = vim.api.nvim_buf_get_lines(bufnr, 0, stop, false)
+  for i = #lines, 1, -1 do
+    if lines[i]:match(M.MARKER) then
       return i
     end
   end
   return nil
+end
+
+-- Return the Lua pattern-matched marker start line at or above `line`.
+-- If no marker is found, returns 1 (implicit first cell).
+function M.cell_start(bufnr, line)
+  return M.find_prev_marker(bufnr, line + 1) or 1
+end
+
+-- Return the last line of the cell that contains `line`.
+-- If no subsequent marker exists, returns the final line of the buffer.
+function M.cell_end(bufnr, line)
+  local next_marker = M.find_next_marker(bufnr, line)
+  if next_marker then
+    return next_marker - 1
+  end
+  return vim.api.nvim_buf_line_count(bufnr)
+end
+
+-- Return (start, end) line numbers for the cell containing `line`.
+-- Uses current cursor line if `line` is nil.
+function M.current_cell_range(bufnr, line)
+  line = line or vim.api.nvim_win_get_cursor(0)[1]
+  return M.cell_start(bufnr, line), M.cell_end(bufnr, line)
 end
 
 -- Convenience: move cursor to next marker (no-op at end).

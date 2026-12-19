@@ -156,6 +156,103 @@ detect_linux_gcc_version() {
     echo "${gcc_version:-11}"
 }
 
+# Configure Homebrew/Linuxbrew build toolchain env (PATH, PKG_CONFIG_PATH,
+# binutils, and on Linux optionally Homebrew GCC). Shared by build_emacs30.sh
+# and build_neovim.sh.
+# Usage: configure_brew_toolchain_env [use_linux_brew_gcc: true|false]
+configure_brew_toolchain_env() {
+    local use_linux_brew_gcc="${1:-true}"
+    local brew_prefix binutils_prefix
+
+    brew_prefix="$(brew --prefix)"
+    export PATH="${brew_prefix}/bin:${brew_prefix}/sbin:$PATH"
+    export PKG_CONFIG_PATH="${brew_prefix}/lib/pkgconfig:${brew_prefix}/share/pkgconfig:${PKG_CONFIG_PATH:-}"
+
+    # Prefer Homebrew binutils on Linux so Homebrew GCC uses a matching
+    # assembler/linker toolchain rather than older system binutils.
+    binutils_prefix="$(brew --prefix binutils 2> /dev/null || true)"
+    if [[ -n "$binutils_prefix" && -d "$binutils_prefix" ]]; then
+        if [[ -d "${binutils_prefix}/libexec/gnubin" ]]; then
+            export PATH="${binutils_prefix}/libexec/gnubin:$PATH"
+        elif [[ -d "${binutils_prefix}/bin" ]]; then
+            export PATH="${binutils_prefix}/bin:$PATH"
+        fi
+        log "binutils tools configured from: $binutils_prefix"
+    fi
+
+    if [[ "$OS" == "Darwin" ]]; then
+        return 0
+    fi
+
+    if [[ "$use_linux_brew_gcc" == "true" ]]; then
+        local gcc_prefix latest_gcc_executable gcc_major
+        gcc_prefix="$(brew --prefix gcc 2> /dev/null || true)"
+        latest_gcc_executable="$(ls -1 "${brew_prefix}"/bin/gcc-[0-9]* 2> /dev/null | sort -V | tail -n 1 || true)"
+        if [[ -n "$latest_gcc_executable" ]]; then
+            gcc_major="$("$latest_gcc_executable" -dumpversion | cut -d. -f1)"
+            export CC="gcc-${gcc_major}"
+            export CXX="g++-${gcc_major}"
+            if [[ -n "$gcc_prefix" && -d "${gcc_prefix}/lib/gcc/${gcc_major}" ]]; then
+                export LIBRARY_PATH="${gcc_prefix}/lib/gcc/${gcc_major}:${LIBRARY_PATH:-}"
+                export LD_LIBRARY_PATH="${gcc_prefix}/lib/gcc/${gcc_major}:${LD_LIBRARY_PATH:-}"
+            fi
+        else
+            export CC="${CC:-gcc}"
+            export CXX="${CXX:-g++}"
+        fi
+        log "Using compiler: CC=$CC, CXX=$CXX"
+    fi
+}
+
+# Configure compiler and library paths for a NO_ADMIN Linux build using
+# preinstalled system toolchains. Shared by build_emacs30.sh and build_neovim.sh.
+# Usage: configure_no_admin_linux_gcc_env <label> [gcc_version_override]
+configure_no_admin_linux_gcc_env() {
+    local build_label="$1"
+    local gcc_version="${2:-}"
+    local arch gcc_arch gcc_lib_path
+
+    log "Homebrew not found and NO_ADMIN=true, so automatic dependency installation is disabled." "WARNING"
+    log "Attempting to continue with preinstalled system dependencies already available on this machine." "WARNING"
+    log "If configure fails, install or expose Linuxbrew first, or preinstall the ${build_label} build dependencies through your admin-approved path." "WARNING"
+
+    if [[ "$gcc_version" == "auto" || -z "$gcc_version" ]]; then
+        gcc_version="$(detect_linux_gcc_version)"
+    fi
+
+    if command -v "gcc-${gcc_version}" &> /dev/null; then
+        export CC="gcc-${gcc_version}"
+    elif command -v gcc &> /dev/null; then
+        export CC="gcc"
+    fi
+
+    if command -v "g++-${gcc_version}" &> /dev/null; then
+        export CXX="g++-${gcc_version}"
+    elif command -v g++ &> /dev/null; then
+        export CXX="g++"
+    fi
+
+    if [[ -n "${CC:-}" || -n "${CXX:-}" ]]; then
+        log "Using preinstalled compiler toolchain: CC=${CC:-unset}, CXX=${CXX:-unset}"
+    fi
+
+    arch="$(dpkg --print-architecture 2> /dev/null || uname -m)"
+    case "$arch" in
+        amd64 | x86_64) gcc_arch="x86_64-linux-gnu" ;;
+        arm64 | aarch64) gcc_arch="aarch64-linux-gnu" ;;
+        *) gcc_arch="$arch" ;;
+    esac
+
+    gcc_lib_path="/usr/lib/gcc/${gcc_arch}/${gcc_version}"
+    if [[ -d "$gcc_lib_path" ]]; then
+        export LD_LIBRARY_PATH="${gcc_lib_path}:${LD_LIBRARY_PATH:-}"
+        export LIBRARY_PATH="${gcc_lib_path}:${LIBRARY_PATH:-}"
+        export CPATH="${gcc_lib_path}/include:${CPATH:-}"
+        export PKG_CONFIG_PATH="${gcc_lib_path}/pkgconfig:${PKG_CONFIG_PATH:-}"
+        log "Using preinstalled GCC library path: $gcc_lib_path"
+    fi
+}
+
 activate_default_node() {
     # A system/Homebrew Node being present does not mean the configured nvm
     # default is active. Standalone make targets run in fresh shells, so prefer
@@ -168,6 +265,28 @@ activate_default_node() {
     fi
 
     local nvm_dir="${NVM_DIR:-$HOME/.nvm}"
+
+    # Fast path (<1ms): resolve ~/.nvm/alias/default directly to an installed
+    # node bin dir without sourcing the 4,000-line nvm.sh on every make target.
+    if [[ -r "$nvm_dir/alias/default" && -d "$nvm_dir/versions/node" ]]; then
+        local alias_val version_prefix resolved_dir=""
+        IFS= read -r alias_val < "$nvm_dir/alias/default" || true
+        if [[ "$alias_val" =~ ^v?[0-9]+(\.[0-9]+)*$ ]]; then
+            version_prefix="v${alias_val#v}"
+            if [[ -x "$nvm_dir/versions/node/$version_prefix/bin/node" ]]; then
+                resolved_dir="$nvm_dir/versions/node/$version_prefix"
+            else
+                resolved_dir="$(ls -1d "$nvm_dir/versions/node/${version_prefix}."*/ 2> /dev/null | sort -V | tail -n 1 || true)"
+                resolved_dir="${resolved_dir%/}"
+            fi
+            if [[ -n "$resolved_dir" && -x "$resolved_dir/bin/node" && -x "$resolved_dir/bin/npm" ]]; then
+                export NVM_BIN="$resolved_dir/bin"
+                export PATH="$NVM_BIN:$PATH"
+                return 0
+            fi
+        fi
+    fi
+
     local saved_npm_config_prefix="${npm_config_prefix-}"
     local saved_NPM_CONFIG_PREFIX="${NPM_CONFIG_PREFIX-}"
     unset npm_config_prefix
@@ -667,6 +786,18 @@ install_aur_packages() {
 # =============================================================================
 # Neovim helpers
 # =============================================================================
+
+# Extract dotted Neovim version from an nvim executable (defaults to "nvim").
+extract_neovim_version() {
+    local bin="${1:-nvim}"
+    if [[ "$bin" == */* ]]; then
+        [[ -x "$bin" ]] || return 1
+    elif ! command -v "$bin" &> /dev/null; then
+        return 1
+    fi
+
+    "$bin" --version 2> /dev/null | head -1 | sed -E 's/^NVIM v([0-9]+(\.[0-9]+){1,2}).*/\1/'
+}
 
 # Compare two dotted version strings. Returns 0 (true) when $1 < $2.
 # Missing components are treated as 0, so "0.12" < "0.12.4".

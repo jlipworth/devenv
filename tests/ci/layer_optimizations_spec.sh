@@ -99,4 +99,33 @@ if yaml is not None:
         assert isinstance(data, dict) and "steps" in data, f"invalid workflow: {path}"
 PY
 
+# 5. Fast-path activate_default_node resolves ~/.nvm/alias/default directly
+# without sourcing nvm.sh (the mock nvm.sh fails if sourced).
+nvm_home="$tmp/nvm-fast-home"
+nvm_ver_bin="$nvm_home/.nvm/versions/node/v26.4.0/bin"
+mkdir -p "$nvm_home/.nvm/alias" "$nvm_ver_bin"
+printf '26\n' > "$nvm_home/.nvm/alias/default"
+printf 'echo "nvm.sh should not be sourced on direct alias hit" >&2; exit 99\n' > "$nvm_home/.nvm/nvm.sh"
+for tool in node npm; do
+    printf '#!/usr/bin/env bash\necho fast-%s\n' "$tool" > "$nvm_ver_bin/$tool"
+    chmod +x "$nvm_ver_bin/$tool"
+done
+env -u NVM_BIN -u NVM_DIR HOME="$nvm_home" GNU_DIR="$repo_root" PATH="$tmp/bin:/usr/bin:/bin" \
+    bash -c '
+        source "$GNU_DIR/common_utils.sh"
+        [[ "$NVM_BIN" == "'"$nvm_ver_bin"'" ]]
+        [[ "$(node)" == fast-node && "$(npm)" == fast-npm ]]
+    '
+
+# 6. prereq_packages.sh supports multi-target dispatch in one shell invocation
+# and rejects unknown targets.
+multi_out="$(HOME="$tmp/home" GNU_DIR="$repo_root" PATH="$tmp/bin:/usr/bin:/bin" \
+    "$repo_root/prereq_packages.sh" install_html_css_support install_html_css_support)"
+[[ "$(printf '%s\n' "$multi_out" | grep -c 'vscode-langservers-extracted')" == 2 ]]
+if HOME="$tmp/home" GNU_DIR="$repo_root" PATH="$tmp/bin:/usr/bin:/bin" \
+    "$repo_root/prereq_packages.sh" install_html_css_support nonexistent_fn > /dev/null 2>&1; then
+    echo "multi-target dispatch unexpectedly accepted unknown target" >&2
+    exit 1
+fi
+
 echo "Layer optimization and CI coverage specs passed"

@@ -2494,14 +2494,9 @@ install_neovim_package() {
 
     log "Neovim target version: $neovim_version (minimum accepted: $minimum_neovim_version)"
 
-    # neovim_version_lt() is shared and lives in common_utils.sh.
-
+    # neovim_version_lt() and extract_neovim_version() live in common_utils.sh.
     get_installed_neovim_version() {
-        if ! command -v nvim &> /dev/null; then
-            return 1
-        fi
-
-        nvim --version 2> /dev/null | head -1 | sed -E 's/^NVIM v([0-9]+(\.[0-9]+){1,2}).*/\1/'
+        extract_neovim_version nvim
     }
 
     log_neovim_version_failure() {
@@ -2575,15 +2570,18 @@ install_neovim_package() {
         if [[ "$OS" == "Darwin" ]]; then
             # macOS: download tarball (appimage is Linux-only)
             local nvim_url="https://github.com/neovim/neovim/releases/download/v${neovim_version}/nvim-macos-${arch}.tar.gz"
-            curl -fsSL "$nvim_url" -o /tmp/nvim-macos.tar.gz || {
+            local macos_tar
+            macos_tar="$(mktemp "${TMPDIR:-/tmp}/nvim-macos.XXXXXX.tar.gz")"
+            if ! curl -fsSL "$nvim_url" -o "$macos_tar"; then
+                rm -f "$macos_tar"
                 log "Failed to download Neovim for macOS." "ERROR"
                 return 1
-            }
+            fi
             local nvim_extract_dir="$HOME/.local/share/nvim-macos"
             rm -rf "$nvim_extract_dir"
             mkdir -p "$nvim_extract_dir"
-            tar -xzf /tmp/nvim-macos.tar.gz -C "$nvim_extract_dir" --strip-components=1
-            rm -f /tmp/nvim-macos.tar.gz
+            tar -xzf "$macos_tar" -C "$nvim_extract_dir" --strip-components=1
+            rm -f "$macos_tar"
             ln -sf "$nvim_extract_dir/bin/nvim" "$nvim_dest"
         else
             local nvim_url="https://github.com/neovim/neovim/releases/download/v${neovim_version}/nvim-linux-${arch}.appimage"
@@ -2643,38 +2641,33 @@ install_neovim_package() {
 
     if [[ -n "$installed_neovim_version" ]] && ! neovim_version_lt "$installed_neovim_version" "$neovim_version"; then
         log "Neovim is already installed: $(nvim --version | head -1)"
-    elif is_installed "nvim"; then
-        if [[ -n "$installed_neovim_version" ]]; then
-            log "Existing Neovim $installed_neovim_version is older than target $neovim_version; upgrading..." "WARNING"
-        else
-            log "Neovim is installed, but its version could not be detected reliably. Reinstalling target $neovim_version..." "WARNING"
+    else
+        local upgrading=false
+        if is_installed "nvim"; then
+            upgrading=true
+            if [[ -n "$installed_neovim_version" ]]; then
+                log "Existing Neovim $installed_neovim_version is older than target $neovim_version; upgrading..." "WARNING"
+            else
+                log "Neovim is installed, but its version could not be detected reliably. Reinstalling target $neovim_version..." "WARNING"
+            fi
         fi
 
         if is_installed "brew"; then
-            brew upgrade neovim || brew install neovim || log "Error upgrading Neovim via Homebrew." "WARNING"
+            if [[ "$upgrading" == "true" ]]; then
+                brew upgrade neovim || brew install neovim || log "Error upgrading Neovim via Homebrew." "WARNING"
+            else
+                log "Installing Neovim via Homebrew..."
+                brew install neovim || log "Error installing Neovim via Homebrew." "WARNING"
+            fi
             ensure_neovim_target || return 1
         elif [[ "$DISTRO" == "arch" ]] && ! no_admin_mode; then
             install_packages "neovim"
             ensure_neovim_target || return 1
         else
-            log "Package-managed Neovim cannot be trusted to meet target $neovim_version here; installing pinned user-local build instead." "WARNING"
-            installed_neovim_version=""
+            [[ "$upgrading" == "true" ]] &&
+                log "Package-managed Neovim cannot be trusted to meet target $neovim_version here; installing pinned user-local build instead." "WARNING"
+            install_neovim_release || return 1
         fi
-    fi
-
-    installed_neovim_version="$(get_installed_neovim_version || true)"
-
-    if [[ -n "$installed_neovim_version" ]] && ! neovim_version_lt "$installed_neovim_version" "$neovim_version"; then
-        :
-    elif is_installed "brew"; then
-        log "Installing Neovim via Homebrew..."
-        brew install neovim || log "Error installing Neovim via Homebrew." "WARNING"
-        ensure_neovim_target || return 1
-    elif [[ "$DISTRO" == "arch" ]] && ! no_admin_mode; then
-        install_packages "neovim"
-        ensure_neovim_target || return 1
-    else
-        install_neovim_release || return 1
     fi
 
     installed_neovim_version="$(get_installed_neovim_version || true)"
@@ -2802,18 +2795,30 @@ main() {
         "install_all"
     )
 
-    # Only call an exact allowlist entry; a pattern match would let any
-    # substring (e.g. "ls") through and run it as a command.
-    local fn
-    for fn in "${valid_functions[@]}"; do
-        if [[ "$1" == "$fn" ]]; then
-            "$1" # Call the function dynamically
-            return
+    # Only call exact allowlist entries; a pattern match would let any
+    # substring (e.g. "ls") through and run it as a command. Accepts one or
+    # more function names so multi-step make targets share one shell session.
+    if [[ $# -eq 0 ]]; then
+        echo "Unknown function: "
+        exit 1
+    fi
+
+    local target fn matched
+    for target in "$@"; do
+        matched=false
+        for fn in "${valid_functions[@]}"; do
+            if [[ "$target" == "$fn" ]]; then
+                matched=true
+                "$target" || return $?
+                break
+            fi
+        done
+        if [[ "$matched" != "true" ]]; then
+            echo "Unknown function: $target"
+            exit 1
         fi
     done
-    echo "Unknown function: $1"
-    exit 1
 }
 
-# Run main with the provided argument
-main "${1:-}"
+# Run main with the provided argument(s)
+main "$@"

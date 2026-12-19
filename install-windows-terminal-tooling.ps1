@@ -568,7 +568,7 @@ function Install-PsmuxPluginBootstrapRepo {
     }
 
     if (Test-CommandExists "git") {
-        git clone https://github.com/psmux/psmux-plugins.git $Destination
+        git clone --depth 1 https://github.com/psmux/psmux-plugins.git $Destination
         if ($LASTEXITCODE -eq 0) {
             return
         }
@@ -649,7 +649,7 @@ if (-not (Test-CommandExists "winget")) {
 }
 
 $gnuFilesPath = Resolve-GnuFilesPath -Path $GnuFilesPath
-$AlacrittyVersion = Get-VersionFromConfig -ConfigPath (Join-Path $gnuFilesPath "versions.conf") -Name "ALACRITTY_VERSION" -Fallback "0.16.1"
+$AlacrittyVersion = Get-VersionFromConfig -ConfigPath (Join-Path $gnuFilesPath "versions.conf") -Name "ALACRITTY_VERSION" -Fallback "0.17.0"
 Write-Host "Using GNU_files at $gnuFilesPath" -ForegroundColor Green
 
 # --- psmux + config + plugins ---
