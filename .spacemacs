@@ -904,6 +904,23 @@ before packages are loaded."
   (setq js2-mode-show-strict-warnings nil)
   (setq js2-mode-show-parse-errors nil)
 
+  ;; LaTeX / LSP performance tuning (see jlipworth/spacemacs#58):
+  ;; 1. RefTeX: disable 1.2s crossref echo timer (fights texlab hover) and
+  ;;    enable partial scans + saved parse info for multi-file documents.
+  (setq reftex-auto-view-crossref nil
+        reftex-enable-partial-scans t
+        reftex-save-parse-info t)
+  ;; 2. texlab hover: render math symbols as Unicode glyphs instead of base64 PNGs.
+  (setq lsp-latex-hover-symbols "glyph")
+  ;; 3. Skip lsp-origami in LaTeX buffers where TeX-fold-mode already runs.
+  (advice-add 'lsp-origami-try-enable :before-while #'jal/lsp-origami-skip-latex-p)
+  ;; 4. Keep Spacemacs's `(company-capf :with company-yasnippet)' unshadowed.
+  (add-hook 'lsp-completion-mode-hook #'jal/lsp-dedup-company-capf)
+  ;; 5. Ignore texlab's `" "` completion trigger after spaces in LaTeX prose.
+  (with-eval-after-load 'lsp-completion
+    (advice-add 'lsp-completion--looking-back-trigger-characterp
+                :filter-return #'jal/lsp-latex-filter-space-trigger))
+
   ;; Start with whole-frame zoomed in (see `jal-startup-frame-zoom-steps' in jal-functions.el).
   (jal/apply-startup-frame-zoom)
 

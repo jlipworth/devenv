@@ -214,6 +214,34 @@ With COUNT, move that many headings backward."
           (goto-char (match-beginning 0))
         (goto-char (point-min))))))
 
+;;;; LaTeX / LSP performance helpers
+
+(defvar company-backends)
+(defvar lsp-completion-mode)
+
+(defun jal/lsp-origami-skip-latex-p (&rest _args)
+  "Return nil in LaTeX buffers so `lsp-origami' does not duplicate `TeX-fold-mode'."
+  (not (derived-mode-p 'latex-mode)))
+
+(defun jal/lsp-dedup-company-capf ()
+  "Drop bare `company-capf' when a grouped `(company-capf ...)' backend exists.
+`lsp-completion-mode' prepends bare `company-capf' via `cl-adjoin' with
+`equal', shadowing Spacemacs's `(company-capf :with company-yasnippet)'."
+  (when (and (bound-and-true-p lsp-completion-mode)
+             (boundp 'company-backends)
+             (memq 'company-capf company-backends)
+             (seq-some (lambda (backend)
+                         (and (listp backend) (memq 'company-capf backend)))
+                       company-backends))
+    (setq-local company-backends (delq 'company-capf company-backends))))
+
+(defun jal/lsp-latex-filter-space-trigger (res)
+  "Ignore space as an LSP completion trigger character in LaTeX buffers.
+texlab advertises \" \" as a trigger character, causing spurious idle
+`textDocument/completion' round-trips after spaces in prose."
+  (unless (and (equal res " ") (derived-mode-p 'latex-mode))
+    res))
+
 ;;;; Configuration
 
 ;; ob-mermaid babel integration (must defer until org loads)
