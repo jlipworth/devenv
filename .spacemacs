@@ -87,6 +87,7 @@ This function should only modify configuration layer settings."
      (org :variables
           org-todo-dependencies-strategy 'naive-auto
           org-enable-github-support t
+          org-enable-mermaid-support t
           org-enable-sticky-header t
           org-enable-valign t
           )
@@ -229,8 +230,6 @@ This function should only modify configuration layer settings."
               :repo "jlipworth/helm-c-yasnippet"
               :commit "fc96d728cbc4098475e1f3cf3ce0a8c514bfe754"))
      exec-path-from-shell
-     mermaid-mode
-     ob-mermaid
      clipetty
      grip-mode
      ;; esup
