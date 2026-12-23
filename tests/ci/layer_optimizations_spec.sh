@@ -249,4 +249,42 @@ fi
 grep -q 'windows-common\.ps1' "$repo_root/setup-dev-tools.ps1"
 grep -q 'windows-common\.ps1' "$repo_root/install-windows-terminal-tooling.ps1"
 
+# 8. install_markdown_support skips Puppeteer downloads during npm install and
+# explicitly installs chrome-headless-shell outside CI (npm 11.20+/12+ blocks
+# Puppeteer's postinstall script by default).
+md_bin="$tmp/md-bin"
+md_npm_root="$tmp/md-npm-root"
+md_puppeteer_installer="$md_npm_root/@mermaid-js/mermaid-cli/node_modules/puppeteer/install.mjs"
+mkdir -p "$md_bin" "$(dirname "$md_puppeteer_installer")"
+: > "$md_puppeteer_installer"
+cp "$tmp/bin/uname" "$tmp/bin/brew" "$md_bin/"
+cat > "$md_bin/npm" << EOF
+#!/usr/bin/env bash
+if [[ "\${1:-}" == "root" && "\${2:-}" == "-g" ]]; then
+    printf '%s\n' "$md_npm_root"
+    exit 0
+fi
+printf 'skip=%s npm %s\n' "\${PUPPETEER_SKIP_DOWNLOAD:-unset}" "\$*" >> "\$OPT_TEST_LOG"
+EOF
+cat > "$md_bin/node" << 'EOF'
+#!/usr/bin/env bash
+printf 'chrome_skip=%s node %s\n' "${PUPPETEER_CHROME_SKIP_DOWNLOAD:-unset}" "$*" >> "$OPT_TEST_LOG"
+EOF
+chmod +x "$md_bin/npm" "$md_bin/node"
+
+export OPT_TEST_LOG="$tmp/md-local.log"
+HOME="$tmp/home" GNU_DIR="$repo_root" PATH="$md_bin:/usr/bin:/bin" CI=false \
+    "$repo_root/prereq_packages.sh" install_markdown_support > /dev/null 2>&1
+grep -Fxq 'skip=true npm install -g @mermaid-js/mermaid-cli' "$OPT_TEST_LOG"
+grep -Fxq "chrome_skip=true node $md_puppeteer_installer" "$OPT_TEST_LOG"
+
+export OPT_TEST_LOG="$tmp/md-ci.log"
+HOME="$tmp/home" GNU_DIR="$repo_root" PATH="$md_bin:/usr/bin:/bin" CI=true \
+    "$repo_root/prereq_packages.sh" install_markdown_support > /dev/null 2>&1
+grep -Fxq 'skip=true npm install -g @mermaid-js/mermaid-cli' "$OPT_TEST_LOG"
+if grep -Fq 'node ' "$OPT_TEST_LOG"; then
+    echo "install_markdown_support must not run Puppeteer browser installer in CI" >&2
+    exit 1
+fi
+
 echo "Layer optimization and CI coverage specs passed"
