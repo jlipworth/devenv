@@ -78,15 +78,16 @@ Only activates in non-graphical frames (e.g., Emacs -nw in tmux)."
 
 ;;;; Evil escape helpers
 
-(defun jal/inhibit-evil-escape-in-magit ()
-  "Return non-nil when `evil-escape' should ignore Magit buffers.
+(defun jal/inhibit-evil-escape-unless-typing ()
+  "Return non-nil when `j' moves the cursor instead of typing a letter.
 
-This prevents the global `jk' escape sequence from closing Magit buffers while
-quickly moving down/up with `j' and `k'.  `evil-escape' special-cases Magit by
-turning its escape action into a queued `q', which Magit interprets as
-`magit-mode-bury-buffer'."
-  (or (derived-mode-p 'magit-mode)
-      (string-match-p "\\`magit" (symbol-name major-mode))))
+`evil-escape' waits up to `evil-escape-delay' after each `j', to see whether
+`k' follows.  That is only useful while typing: in visual state, after an
+operator, or in Dired, Magit and help buffers it delays the movement, and a
+quick `j' `k' could close the buffer."
+  (not (or (memq evil-state '(insert replace hybrid iedit-insert))
+           (window-minibuffer-p)
+           (bound-and-true-p isearch-mode))))
 
 ;;;; Context-aware quit
 
