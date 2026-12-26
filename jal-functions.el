@@ -56,27 +56,15 @@ Ordinary insertion leaves preceding text intact and supports region wrapping."
                 (find-file out-file)
               (message "Mermaid compilation failed"))))))))
 
-;; mermaid-mode keybindings (for .mmd/.mermaid files)
-(with-eval-after-load 'mermaid-mode
-  (when (fboundp 'spacemacs/set-leader-keys-for-major-mode)
-    (spacemacs/set-leader-keys-for-major-mode 'mermaid-mode
-      "c" 'mermaid-compile
-      "b" 'mermaid-compile-buffer
-      "r" 'mermaid-compile-region
-      "o" 'mermaid-open-browser
-      "d" 'mermaid-open-doc)))
-
 ;;;; WSL2 SSH agent fix
 
 (defun jal/setup-ssh-agent ()
   "Ensure SSH_AUTH_SOCK is set, particularly for WSL2."
   (unless (getenv "SSH_AUTH_SOCK")
-    (message "No SSH_AUTH_SOCK set. Setting SSH_AUTH_SOCK")
-    (when (fboundp 'exec-path-from-shell-initialize)
-      (exec-path-from-shell-initialize)
-      (exec-path-from-shell-copy-env "SSH_AUTH_SOCK")))
-  (when (getenv "SSH_AUTH_SOCK")
-    (message "Current SSH_AUTH_SOCK: %s" (getenv "SSH_AUTH_SOCK"))))
+    ;; Copy only this variable: `exec-path-from-shell-initialize' would start a
+    ;; second shell and replace the PATH set up in `dotspacemacs/user-env'.
+    (when (fboundp 'exec-path-from-shell-copy-env)
+      (exec-path-from-shell-copy-env "SSH_AUTH_SOCK"))))
 
 ;;;; Terminal clipboard support
 
@@ -127,48 +115,6 @@ already handle it (minibuffer, completion, Emacs-state / special buffers)."
     (abort-recursive-edit))
    (t
     (keyboard-quit))))
-
-;;;; Startup UI tweaks
-
-(defcustom jal-startup-frame-zoom-steps 3
-  "Number of whole-frame zoom-in steps to apply on startup.
-
-This uses Spacemacs' `SPC z f` (zoom-frm) feature, not buffer-local
-`text-scale-mode`."
-  :type 'integer
-  :group 'jal)
-
-(defconst jal--startup-frame-zoom-frame-parameter 'jal-startup-frame-zoom-applied
-  "Frame parameter used to mark that startup zoom has been applied.")
-
-(defun jal//apply-startup-frame-zoom-to-frame (frame steps)
-  "Apply STEPS of whole-frame zoom to FRAME (idempotent per FRAME)."
-  (with-selected-frame frame
-    (when (and (display-graphic-p frame)
-               (integerp steps)
-               (> steps 0)
-               (not (frame-parameter frame jal--startup-frame-zoom-frame-parameter))
-               (fboundp 'spacemacs/zoom-frm-in))
-      (dotimes (_ steps)
-        (spacemacs/zoom-frm-in))
-      (set-frame-parameter frame jal--startup-frame-zoom-frame-parameter t))))
-
-(defun jal//startup-frame-zoom-after-make-frame (frame)
-  "Apply startup frame zoom to FRAME (for daemon / emacsclient workflows)."
-  (jal//apply-startup-frame-zoom-to-frame frame jal-startup-frame-zoom-steps))
-
-(defun jal/apply-startup-frame-zoom (&optional steps)
-  "Zoom the whole frame in by STEPS (defaults to `jal-startup-frame-zoom-steps').
-
-This is applied once per frame and remembered via a frame parameter, so reloading
-your config won't keep zooming the current frame."
-  (when (integerp steps)
-    (setq jal-startup-frame-zoom-steps steps))
-  ;; Apply to any already-existing frames.
-  (dolist (frame (frame-list))
-    (jal//apply-startup-frame-zoom-to-frame frame jal-startup-frame-zoom-steps))
-  ;; Also apply to frames created later (daemon / emacsclient).
-  (add-hook 'after-make-frame-functions #'jal//startup-frame-zoom-after-make-frame))
 
 ;;;; LaTeX navigation
 
@@ -242,15 +188,6 @@ texlab advertises \" \" as a trigger character, causing spurious idle
   (unless (and (equal res " ") (derived-mode-p 'latex-mode))
     res))
 
-;;;; Configuration
-
-;; ob-mermaid babel integration (must defer until org loads)
-(with-eval-after-load 'org
-  (require 'ob-mermaid)
-  (add-to-list 'org-babel-load-languages '(mermaid . t))
-  (org-babel-do-load-languages 'org-babel-load-languages org-babel-load-languages)
-  (setq ob-mermaid-cli-path (executable-find "mmdc")))
-
 ;;;; Keybindings
 ;; Direct calls - this file is loaded from user-config after layers init
 
@@ -269,17 +206,15 @@ texlab advertises \" \" as a trigger character, causing spurious idle
   "jp" 'jal/latex-previous-section
   "jj" 'helm-imenu)
 
-;; latex-mode: vim-style section motions. LaTeX-mode-map is only defined once
-;; AUCTeX's `latex' feature loads (it is deferred), so bind after load.
-(with-eval-after-load 'latex
-  (evil-define-key '(normal visual operator) LaTeX-mode-map
+;; latex-mode: vim-style section motions. Bind them in evil-tex's map: its own
+;; ]] and [[ take precedence over LaTeX-mode-map and ignore a count.
+(with-eval-after-load 'evil-tex
+  (evil-define-key '(normal motion) evil-tex-mode-map
     "]]" 'jal/latex-next-section
     "[[" 'jal/latex-previous-section))
 
-;; markdown/gfm-mode: SPC m M - compile mermaid at point
+;; markdown-mode (inherited by gfm-mode): SPC m M - compile mermaid at point
 (spacemacs/set-leader-keys-for-major-mode 'markdown-mode
-  "M" 'jal/markdown-compile-mermaid-at-point)
-(spacemacs/set-leader-keys-for-major-mode 'gfm-mode
   "M" 'jal/markdown-compile-mermaid-at-point)
 
 (provide 'jal-functions)

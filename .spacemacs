@@ -33,8 +33,7 @@ This function should only modify configuration layer settings."
    ;; List of configuration layers to load.
    dotspacemacs-configuration-layers
    '(
-     (helm :variables
-           helm-swoop-pre-input-function (lambda () ""))
+     helm
      treemacs
      multiple-cursors
      ibuffer
@@ -74,8 +73,6 @@ This function should only modify configuration layer settings."
 
      (lsp :variables
           ;; lsp-headerline-breadcrumb-segments '(symbols)
-          lsp-enable-snippet t
-          lsp-log-io nil
           lsp-auto-guess-root t
           lsp-modeline-diagnostics-scope ':file
           )
@@ -90,6 +87,7 @@ This function should only modify configuration layer settings."
           org-enable-mermaid-support t
           org-enable-sticky-header t
           org-enable-valign t
+          org-startup-indented t
           )
 
      (markdown :variables
@@ -97,8 +95,6 @@ This function should only modify configuration layer settings."
                markdown-enable-inline-mermaid t)
 
      (shell :variables
-            shell-default-height 30
-            shell-default-position 'bottom
             shell-default-shell 'vterm
             )
 
@@ -126,8 +122,7 @@ This function should only modify configuration layer settings."
             latex-enable-magic t
             )
 
-     (pdf :variables
-          pdf-view-use-scaling t)
+     pdf
 
      (python :variables
              python-backend 'lsp
@@ -165,14 +160,12 @@ This function should only modify configuration layer settings."
                  javascript-backend 'lsp
                  javascript-fmt-tool 'prettier
                  javascript-fmt-on-save t
-                 javascript-import-tool 'import-js
                  )
 
      (typescript :variables
                  typescript-backend 'lsp
                  typescript-fmt-tool 'prettier
                  typescript-fmt-on-save t
-                 typescript-linter 'eslint
                  )
 
      ;; react has no backend variable of its own; it follows javascript-backend
@@ -193,7 +186,6 @@ This function should only modify configuration layer settings."
                 )
 
      (rust :variables
-           lsp-rust-analyzer-cargo-auto-reload t
            ;; `rustic-format-on-save' is obsolete since Rustic 0.19.
            rustic-format-trigger 'on-save
            )
@@ -401,7 +393,7 @@ It should only modify the values of Spacemacs settings."
    ;; a non-negative integer (pixel size), or a floating-point (point size).
    ;; Point size is recommended, because it's device independent. (default 10.0)
    dotspacemacs-default-font '("MesloLGMDZ Nerd Font Mono"
-                               :size 14.0
+                               :size 17.0
                                :weight normal
                                :width normal)
 
@@ -512,7 +504,9 @@ It should only modify the values of Spacemacs settings."
    ;; put the most likely path on the top of `load-path' to reduce walking
    ;; through the whole `load-path'. It's an experimental feature to speedup
    ;; Spacemacs on Windows. Refer the FAQ.org "load-hints" session for details.
-   dotspacemacs-enable-load-hints t
+   ;; Off: the hints load Emacs's built-in transient and org instead of the
+   ;; installed packages, which breaks `magit-status'. Costs about 0.17s.
+   dotspacemacs-enable-load-hints nil
 
    ;; If t, enable the `package-quickstart' feature to avoid full package
    ;; loading, otherwise no `package-quickstart' attemption (default nil).
@@ -732,46 +726,32 @@ See the header of this file for more information."
   ;; native compiler use Homebrew's linker and miss Arch's GCC runtime files.
   ;; Keep ordinary tool lookup unchanged; select the matching compiler paths
   ;; only for native compilation, deriving the GCC version from the system.
-  ;; A failing gcc probe must not abort the rest of user-init.
+  ;; A failing gcc probe must not abort the rest of user-env.
   (when (and (eq system-type 'gnu/linux)
              (fboundp 'native-comp-available-p)
              (native-comp-available-p)
              (file-executable-p "/usr/bin/gcc")
              (file-exists-p "/usr/lib/libgccjit.so.0"))
-    (require 'comp)
     (let ((crt (ignore-errors
                  (car (process-lines "/usr/bin/gcc"
                                      "-print-file-name=crtbeginS.o")))))
       ;; gcc echoes the bare name back when it cannot find the file.
       (when (and crt (file-name-absolute-p crt) (file-exists-p crt))
+        ;; The default is nil on GNU/Linux, so there is nothing to append to
+        ;; and no need to load `comp' here.
         (setq native-comp-driver-options
-              (delete-dups
-               (append (list (concat "-B" (file-name-directory crt))
-                             "-B/usr/bin/")
-                       native-comp-driver-options))))))
+              (list (concat "-B" (file-name-directory crt))
+                    "-B/usr/bin/")))))
 
   ;; Homebrew's LLVM is keg-only on macOS, so GUI/daemon Emacs may not see
-  ;; tools such as lldb-dap on PATH. Check the standard Homebrew opt symlinks
-  ;; first to avoid spawning a ~300ms `brew --prefix` subprocess on every start.
+  ;; tools such as lldb-dap on PATH.
   (when (eq system-type 'darwin)
-    (let* ((llvm-bin
-            (or (seq-find #'file-directory-p
-                          '("/opt/homebrew/opt/llvm/bin"
-                            "/usr/local/opt/llvm/bin"))
-                (let* ((brew (or (executable-find "brew")
-                                 (and (file-executable-p "/opt/homebrew/bin/brew")
-                                      "/opt/homebrew/bin/brew")))
-                       (llvm-prefix
-                        (and brew
-                             (string-trim
-                              (shell-command-to-string
-                               (concat brew " --prefix llvm 2>/dev/null"))))))
-                  (and llvm-prefix
-                       (not (string-empty-p llvm-prefix))
-                       (expand-file-name "bin" llvm-prefix))))))
-      (when (and llvm-bin (file-directory-p llvm-bin))
-        (add-to-list 'exec-path llvm-bin)
-        (setenv "PATH" (concat llvm-bin path-separator (or (getenv "PATH") "")))))))
+    (let ((llvm-bin (seq-find #'file-directory-p
+                              '("/opt/homebrew/opt/llvm/bin"
+                                "/usr/local/opt/llvm/bin"))))
+      (when (and llvm-bin (not (member llvm-bin exec-path)))
+        (push llvm-bin exec-path)
+        (setenv "PATH" (concat llvm-bin path-separator (getenv "PATH")))))))
 
 (defun dotspacemacs/user-init ()
   "Initialization for user code:
@@ -789,6 +769,9 @@ If you are unsure, try setting them in `dotspacemacs/user-config' first."
   ;; can leave a visible strip along the bottom or right edge of a tile.
   (setq frame-resize-pixelwise t)
 
+  ;; Evil reads this once, while loading, to bind j/k/0/$/V in visual-line-mode.
+  (setq evil-respect-visual-line-mode t)
+
   (setq network-security-level 'high)
 
   ;; Allow upgrading built-in packages (e.g. transient) from (M)ELPA. Emacs 30
@@ -798,7 +781,7 @@ If you are unsure, try setting them in `dotspacemacs/user-config' first."
   ;; than a generic function").
   (setq package-install-upgrade-built-in t)
 
-  ;; Load custom functions from GNU_files (natively compiled on first load)
+  ;; Load custom functions from GNU_files
   ;; Derive path from symlinked .spacemacs location for portability
   ;; Use dotspacemacs-filepath (Spacemacs variable) since load-file-name points
   ;; to ~/.emacs.d/init.el when this function is called
@@ -811,8 +794,10 @@ If you are unsure, try setting them in `dotspacemacs/user-config' first."
   (setq auto-completion-private-snippets-directory
         (expand-file-name "snippets" jal-gnu-files-dir))
 
-  ;; Ignore empty WSL2 env vars that cause stringp errors
-  (add-to-list 'spacemacs-ignored-environment-variables "^WSLENV$")
+  ;; Keep coding-agent session variables out of a regenerated .spacemacs.env.
+  ;; Anchored at the start only: matches a bare NAME or a NAME=value line.
+  (dolist (regexp '("^AI_AGENT" "^CLAUDE" "^ELECTRON_RUN_AS_NODE" "^GIT_EDITOR"))
+    (add-to-list 'spacemacs-ignored-environment-variables regexp))
   )
 
 (defun dotspacemacs/user-config ()
@@ -839,9 +824,7 @@ before packages are loaded."
   (spacemacs/set-leader-keys "is" #'jal/helm-yas-insert-snippet)
 
   ;; global emacs settings
-  (global-auto-revert-mode t)
   (setq vc-follow-symlinks t)
-  (set-language-environment "UTF-8")
 
   ;; grip-mode for GitHub-flavored markdown preview
   (with-eval-after-load 'markdown-mode
@@ -883,7 +866,6 @@ before packages are loaded."
   (with-eval-after-load 'evil-escape
     (add-to-list 'evil-escape-inhibit-functions
                  #'jal/inhibit-evil-escape-in-magit))
-  (setq evil-respect-visual-line-mode t)
 
   ;; ESC: context-aware quit (jal/keyboard-quit-dwim, in jal-functions.el).
   ;; Replaces a bare (global-set-key <escape> keyboard-quit), which didn't
@@ -895,10 +877,6 @@ before packages are loaded."
 
   (setq spaceline-minor-modes-p nil)
   (global-hl-line-mode -1)
-
-  ;; Startup hooks
-  (with-eval-after-load 'org
-    (setq org-startup-indented t))
 
   ;; Disable js2-mode's own warnings/errors — LSP already provides diagnostics
   (setq js2-mode-show-strict-warnings nil)
@@ -921,16 +899,14 @@ before packages are loaded."
     (advice-add 'lsp-completion--looking-back-trigger-characterp
                 :filter-return #'jal/lsp-latex-filter-space-trigger))
 
-  ;; Start with whole-frame zoomed in (see `jal-startup-frame-zoom-steps' in jal-functions.el).
-  (jal/apply-startup-frame-zoom)
-
   ;; WSL2 SSH agent fix (defined in jal-functions.el)
   (jal/setup-ssh-agent)
 
   ;; Terminal clipboard support via clipetty (for Emacs -nw in tmux)
   (jal/setup-terminal-clipboard)
 
-  ;; Uncertain if needed
+  ;; Use the remote login shell's PATH, so tools outside TRAMP's default
+  ;; directories (~/.local/bin, ~/.cargo/bin) are found on remote hosts.
   (with-eval-after-load 'tramp-sh
     (add-to-list 'tramp-remote-path 'tramp-own-remote-path))
 
