@@ -129,7 +129,9 @@ This function should only modify configuration layer settings."
              python-backend 'lsp
              python-lsp-server 'pyright
              python-formatter 'ruff
-             python-enable-tools '(uv)
+             python-enable-tools '(pip pipenv poetry uv)
+             ;; This Mac has no plain `python' outside virtualenvs.
+             pippel-python-command "python3"
              python-format-on-save t
              python-sort-imports-on-save t
              ;; One REPL per project; otherwise code goes to the first one.
