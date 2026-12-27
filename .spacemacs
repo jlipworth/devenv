@@ -155,7 +155,6 @@ This function should only modify configuration layer settings."
      (sql :variables
           sql-capitalize-keywords t
           )
-     ;; might need to look into setting sqls workspace path
 
      (ess :variables
           ess-r-backend 'lsp
