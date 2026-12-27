@@ -31,6 +31,8 @@ install_texlive_user_local() {
         amsfonts
         ec
         cm-super
+        mylatex   # preamble caching for LaTeX preview in Emacs
+        latexdiff # SPC m P d in Emacs
     )
 
     # Remove old TeX Live years if present
