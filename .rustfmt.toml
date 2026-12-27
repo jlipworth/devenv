@@ -1,0 +1,3 @@
+# Used when a project has no rustfmt.toml of its own. Emacs runs rustfmt
+# without an edition, which means 2015; cargo fmt still uses each Cargo.toml.
+edition = "2021"

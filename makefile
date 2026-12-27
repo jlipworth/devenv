@@ -240,7 +240,7 @@ help:
 	@echo "  macos-ci-preflight - Check the runner's preinstalled macOS prerequisites"
 	@echo "  macos-ci-provision - Install missing runner prerequisites (as the Homebrew owner)"
 	@echo "  spacemacs         - Build Emacs 30.2 from source + install Spacemacs"
-	@echo "  editor-symlinks   - Create symlinks for .vimrc and .spacemacs"
+	@echo "  editor-symlinks   - Create symlinks for .vimrc, .rustfmt.toml and .spacemacs"
 	@echo "  system-prereq     - Install system packages (git, nodejs, CLI tools)"
 	@echo "  prereq-layers-all - Install all language server prerequisites"
 	@echo ""

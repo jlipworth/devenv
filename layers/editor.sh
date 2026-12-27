@@ -59,6 +59,7 @@ install_spacemacs_dotfile() {
 
 install_editor_symlinks() {
     install_dotfile_link "$GNU_DIR/.vimrc" "$HOME/.vimrc" || return 1
+    install_dotfile_link "$GNU_DIR/.rustfmt.toml" "$HOME/.rustfmt.toml" || return 1
     install_spacemacs_dotfile
 }
 
