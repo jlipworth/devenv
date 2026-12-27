@@ -891,9 +891,7 @@ before packages are loaded."
   (setq lsp-latex-hover-symbols "glyph")
   ;; 3. Skip lsp-origami in LaTeX buffers where TeX-fold-mode already runs.
   (advice-add 'lsp-origami-try-enable :before-while #'jal/lsp-origami-skip-latex-p)
-  ;; 4. Keep Spacemacs's `(company-capf :with company-yasnippet)' unshadowed.
-  (add-hook 'lsp-completion-mode-hook #'jal/lsp-dedup-company-capf)
-  ;; 5. Ignore texlab's `" "` completion trigger after spaces in LaTeX prose.
+  ;; 4. Ignore texlab's `" "` completion trigger after spaces in LaTeX prose.
   (with-eval-after-load 'lsp-completion
     (advice-add 'lsp-completion--looking-back-trigger-characterp
                 :filter-return #'jal/lsp-latex-filter-space-trigger))
