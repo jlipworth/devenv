@@ -110,7 +110,9 @@ This function should only modify configuration layer settings."
      csv
 
      (shell-scripts :variables
-                    shell-scripts-backend 'lsp)
+                    shell-scripts-backend 'lsp
+                    ;; Same style as the pre-commit hook of this repository.
+                    shell-scripts-shfmt-args '("-i" "4" "-ci" "-sr"))
 
 
      ;; no formatting supported by lsp
