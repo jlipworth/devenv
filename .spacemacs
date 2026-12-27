@@ -132,6 +132,8 @@ This function should only modify configuration layer settings."
              python-enable-tools '(uv)
              python-format-on-save t
              python-sort-imports-on-save t
+             ;; One REPL per project; otherwise code goes to the first one.
+             python-shell-dedicated 'project
              )
 
      (c-c++ :variables
