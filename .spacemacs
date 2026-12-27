@@ -129,7 +129,7 @@ This function should only modify configuration layer settings."
              python-backend 'lsp
              python-lsp-server 'pyright
              python-formatter 'ruff
-             python-enable-tools '(pip)
+             python-enable-tools '(uv)
              python-format-on-save t
              python-sort-imports-on-save t
              )
@@ -161,6 +161,8 @@ This function should only modify configuration layer settings."
                  javascript-backend 'lsp
                  javascript-fmt-tool 'prettier
                  javascript-fmt-on-save t
+                 ;; Format projects that have a biome.json with their own Biome.
+                 prettier-use-project-biome t
                  )
 
      (typescript :variables
