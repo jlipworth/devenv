@@ -97,6 +97,7 @@ This function should only modify configuration layer settings."
      (shell :variables
             shell-default-shell 'vterm
             vterm-always-compile-module t
+            shell-enable-ghostel-support nil
             )
 
      emacs-lisp
