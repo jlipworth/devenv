@@ -146,7 +146,6 @@ This function should only modify configuration layer settings."
             ;; c-c++-enable-organize-includes-on-save t
             ;; c-c++-enable-clang-format-on-save t
             )
-     ;; semantic ;; Might not be necessary anymore, but need to verify with some c++
 
      (ocaml :variables
             ;; ocaml-format-on-save t
@@ -202,8 +201,6 @@ This function should only modify configuration layer settings."
            rustic-format-trigger 'on-save
            )
 
-     ;; swift-lsp-executable-path is set in user-config: as a layer variable
-     ;; it must name an existing file, so it errors at startup without Swift.
      swift
 
      (docker :variables
@@ -820,12 +817,6 @@ before packages are loaded."
   ;; Prefer loading newer .el over stale .elc (useful while iterating on
   ;; jal-functions.el without re-byte-compiling).
   (setq load-prefer-newer t)
-
-  ;; Read by the swift layer when lsp-sourcekit loads. Fall back to the bare
-  ;; name (lsp-sourcekit's default) so a missing server gets lsp-mode's
-  ;; normal prompt, not a nil error.
-  (setq swift-lsp-executable-path
-        (or (executable-find "sourcekit-lsp") "sourcekit-lsp"))
 
   ;; Load custom functions
   (require 'jal-functions)
