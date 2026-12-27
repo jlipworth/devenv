@@ -167,6 +167,7 @@ This function should only modify configuration layer settings."
                  javascript-backend 'lsp
                  javascript-fmt-tool 'prettier
                  javascript-fmt-on-save t
+                 javascript-repl 'nodejs
                  ;; Format projects that have a biome.json with their own Biome.
                  prettier-use-project-biome t
                  )
