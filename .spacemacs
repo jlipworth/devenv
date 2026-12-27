@@ -185,7 +185,10 @@ This function should only modify configuration layer settings."
            less-enable-lsp t
            scss-enable-lsp t
            html-enable-lsp t
+           web-fmt-tool 'prettier
            )
+     (json :variables
+           json-fmt-tool 'prettier)
      nginx
 
      ansible
